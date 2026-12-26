@@ -1,12 +1,13 @@
 import { html, useMemo, useState } from '../../vendor/preact-htm.js';
 import { MapView } from '../mapview.js';
 import {
-  ON_TIME_LIMIT_MIN, dayLabelYear, flag, formatDuration, fromStop, kmToMiles, manualTrain, nextMilepost, passportStats, ridePoints, rideYears, stationTimeToUtc,
+  ON_TIME_LIMIT_MIN, dayLabelYear, flag, formatDuration, fromStop, kmToMiles, manualTrain, nextMilepost, passportStats, ridePoints, rideYears, stamps, stationTimeToUtc,
   timeParts, toStopOf, trainName,
 } from '../model.js';
 import { addTrip, rememberStation, useStore } from '../store.js';
 import { countryAt } from '../api.js';
 import { Icon, Notice, ViewHeader, distanceText, go, hrefFor, plural, speedText } from '../ui.js';
+import { passportPicture, shareFile } from '../share.js';
 import { StationPicker } from './find.js';
 import { past } from './pastride.js';
 
@@ -73,6 +74,52 @@ const DayColumns = ({ counts }) => {
     </ul>`;
 };
 
+function Stamps({ s }) {
+  const list = stamps(s);
+  const [picked, setPicked] = useState('');
+  const earned = list.filter((x) => x.done);
+  const ordered = [...earned, ...list.filter((x) => !x.done).sort((a, b) => b.share - a.share)];
+  const shown = ordered.find((x) => x.id === picked) || ordered.find((x) => !x.done) || ordered[0];
+  return html`
+    <section class="block">
+      <h2>Stamps</h2>
+      <p class="block-note">${earned.length} of ${list.length} earned</p>
+      <ul class="stamps">
+        ${ordered.map((x) => html`
+          <li key=${x.id}><button class=${`stamp ${x.done ? 'is-done' : ''}`} aria-pressed=${shown.id === x.id} aria-label=${`${x.title}, ${x.done ? 'earned' : 'not earned yet'}`} onClick=${() => setPicked(x.id)}>
+            <span aria-hidden="true">${x.mark}</span></button><small aria-hidden="true">${x.title}</small></li>`)}
+      </ul>
+      <p class="stamps-read" aria-live="polite"><b>${shown.title}.</b> ${shown.how}. ${shown.done ? 'Earned.' : `${Math.floor(shown.share * 100)}% there.`}</p>
+    </section>`;
+}
+
+function SharePicture({ s, units, year, total, lines }) {
+  const [state, setState] = useState({ busy: false, said: '' });
+  async function share() {
+    setState({ busy: true, said: '' });
+    try {
+      const file = await passportPicture({
+        title: year ? `My ${year} by train` : 'My trains',
+        distance: total, unit: units === 'mi' ? 'miles' : 'km',
+        note: `${plural(s.rides.length, 'ride')}, ${formatDuration(s.minutes)} on board`,
+        figures: [
+          [String(s.stationCount), s.stationCount === 1 ? 'station' : 'stations'],
+          [String(Math.max(1, s.countryCount)), s.countryCount > 1 ? 'countries' : 'country'],
+          [String(s.routeCount), s.routeCount === 1 ? 'route' : 'routes'],
+          [distanceText(s.longest.km, units), 'longest ride'],
+        ].filter(([, label]) => label !== 'country' || s.countryCount),
+        lines,
+      });
+      setState({ busy: false, said: await shareFile(file) });
+    } catch {
+      setState({ busy: false, said: 'The picture could not be made. Try again.' });
+    }
+  }
+  return html`
+    <button class="togglebtn" disabled=${state.busy} onClick=${share}><${Icon} name="share" size=${20}/>${state.busy ? 'Making your picture' : 'Share as a picture'}</button>
+    ${state.said ? html`<p class="block-note" role="status">${state.said}</p>` : null}`;
+}
+
 const Fact = ({ label, children }) => html`<div><dt>${label}</dt><dd>${children}</dd></div>`;
 
 // One line of the records list, linking to the ride that set it.
@@ -86,7 +133,7 @@ const rideLink = (trip) => hrefFor('/train', { trip: trip.train.tripId, from: fr
 
 const FIRST_RIDES = 10;
 
-function Stats({ s, units, year, years, hour12 }) {
+function Stats({ s, units, year, years, hour12, total, lines }) {
   const [top, setTop] = useState('routes');
   const [allRides, setAllRides] = useState(false);
   const rides = [...s.rides].reverse();
@@ -105,6 +152,10 @@ function Stats({ s, units, year, years, hour12 }) {
       ${s.night ? html`<${Fact} label="Night trains">${s.night}<//>` : null}
       <${Fact} label="Around the Earth">${s.earthLaps < 0.995 ? `${s.earthLaps < 0.01 ? '<1' : Math.round(s.earthLaps * 100)}%` : `${s.earthLaps.toFixed(1)} times`}<//>
     </dl>
+
+    <section class="block is-tight"><${SharePicture} s=${s} units=${units} year=${year} total=${total} lines=${lines}/></section>
+
+    ${year ? null : html`<${Stamps} s=${s}/>`}
 
     ${s.countries.length ? html`
       <section class="block">
@@ -244,7 +295,7 @@ export function PassportView() {
           Add the trains you have already taken by city and date. Trains in My Trains also count here once they finish.
         <//>` : html`
         <div class="passmap"><${MapView} lines=${lines} globe=${true} label=${`Map of ${plural(s.rides.length, 'ride')}`}/></div>
-        <${Stats} s=${s} units=${units} year=${year} years=${years} hour12=${store.prefs.hour12}/>`}
+        <${Stats} s=${s} units=${units} year=${year} years=${years} hour12=${store.prefs.hour12} total=${shownDistance} lines=${lines}/>`}
     </div>`;
 }
 

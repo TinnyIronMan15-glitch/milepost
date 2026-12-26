@@ -453,6 +453,30 @@ input[type="date"], input[type="time"], input[type="text"], select {
 .pickpanel { display: grid; gap: 10px; padding: 0 var(--gutter) 16px; }
 .pickpanel p { color: var(--ink-2); font-size: 15px; }
 
+/* Stamps */
+.block.is-tight { padding-top: 8px; }
+.stamps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 10px; margin-top: 14px; }
+.stamp { display: grid; place-items: center; width: 100%; aspect-ratio: 1; border-radius: 50%; border: 2px dashed var(--rule); color: var(--ink-3); }
+.stamps li { display: grid; align-content: start; justify-items: center; gap: 7px; }
+.stamp { max-width: 66px; }
+.stamps small { font-size: 13px; line-height: 1.2; text-align: center; color: var(--ink-2); }
+.stamp span { font: 800 23px/1 var(--display); }
+.stamp.is-done { border: 3px double var(--brass); background: var(--brass-soft); color: var(--brass); }
+.stamp[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.stamps-read { margin-top: 14px; color: var(--ink-2); min-height: 2.9em; }
+.stamps-read b { color: var(--ink); }
+
+/* Ticket, reminders, sharing */
+.ticketform { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.ticketform .wide { grid-column: 1 / -1; }
+textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--raised); color: var(--ink); font: 400 16px/1.42 var(--body); resize: vertical; }
+.note { white-space: pre-wrap; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pair .outbtn { padding: 10px 8px; }
+.nexttrain-who { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.nexttrain-who b { color: var(--ink); font-weight: 600; }
+.tripgroup .transfer { padding: 10px 0 10px 52px; border-top: 1px solid var(--rule); }
+
 /* Settings */
 .setting { display: grid; gap: 6px; margin-top: 12px; }
 .setting > span { color: var(--ink-2); font-size: 15px; }

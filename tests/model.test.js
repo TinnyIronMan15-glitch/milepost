@@ -4,7 +4,7 @@ import {
   decodePolyline, haversineKm, simplifyLine, stopDistances, parseItinerary, parseTrainLeg, trainStatus, withFullRun,
   fromStop, toStopOf, estimatePosition, positionCoord, formatDuration, stationTimeToUtc, tripFacts, onTimeSummary,
   passportStats, serviceKey, trainName, trainLabel, trainKind, transferRating, clockAt, timeParts, nextMilepost, manualTrain, flag, ridePoints,
-  cleanStation, operatorName, journeysOnDay, similarDay, moveTrain, retimeTrain, sumTrips,
+  cleanStation, operatorName, journeysOnDay, similarDay, moveTrain, retimeTrain, sumTrips, cityJourneys, connectionBetween, calendarFile, calendarLink, stamps,
 } from '../js/model.js';
 import { serviceInfo } from '../js/services.js';
 
@@ -363,4 +363,37 @@ test('the wider passport stats add up', () => {
   assert.equal(s.worstDelay.minutes, 10);
   assert.equal(s.stopsPassed, 2);
   assert.equal(sumTrips([a, b]).rides, 2);
+});
+
+test('city searches drop trains that have left and local hops', () => {
+  const list = cityJourneys([itin(hop(), leg()), itin(leg())], { cityFrom: true, cityTo: false });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].changes, 0);
+  assert.equal(cityJourneys([itin(leg())], { cityFrom: true, after: Date.parse('2026-11-06T20:00:00Z') }).length, 0);
+});
+
+test('connections use live times, and only join trains at the same place', () => {
+  const second = parseTrainLeg(leg({ tripId: 'b', from: place('Toronto', line[19][0], line[19][1]), to: place('London', 42.98, -81.25), intermediateStops: [],
+    startTime: '2026-11-06T22:15:00Z', scheduledStartTime: '2026-11-06T22:15:00Z', endTime: '2026-11-07T00:15:00Z', scheduledEndTime: '2026-11-07T00:15:00Z' }));
+  const c = connectionBetween(parseTrainLeg(leg()), second); // first train arrives ten minutes late
+  assert.equal(c.minutes, 5);
+  assert.equal(c.code, 'tight');
+  assert.equal(connectionBetween(second, parseTrainLeg(leg())), null);
+});
+
+test('calendar entries carry the right times and escape text', () => {
+  const t = parseTrainLeg(leg({ agencyName: 'Rail, Co; Ltd' }));
+  const ics = calendarFile(t, { place: 'Coach 4, Seat 12A' }, 0);
+  assert.ok(ics.includes('DTSTART:20261106T194000Z\r\n'));
+  assert.ok(ics.includes('Rail\\, Co\\; Ltd\\n'));
+  assert.equal(ics.match(/BEGIN:VALARM/g).length, 2);
+  assert.ok(ics.split('\r\n').every((l) => Buffer.byteLength(l) <= 75));
+  assert.equal(new URL(calendarLink(t)).searchParams.get('dates'), '20261106T194000Z/20261106T221000Z');
+});
+
+test('stamps are earned from the stats', () => {
+  const now = Date.parse('2027-01-01T00:00:00Z');
+  const got = (trips) => stamps(passportStats(trips, null, now)).filter((x) => x.done).map((x) => x.id);
+  assert.deepEqual(got([]), []);
+  assert.deepEqual(got([{ id: 'a', countries: { from: 'CA', to: 'US' }, train: parseTrainLeg(leg()) }]), ['rides-1', 'border']);
 });

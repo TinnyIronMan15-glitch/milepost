@@ -4,7 +4,7 @@ import { completePastTrain, countryAt, trainsOnDate } from '../api.js';
 import {
   clockAt, dayKey, dayLabelYear, formatDuration, fromStop, retimeTrain, toStopOf, trainLabel, tripFacts,
 } from '../model.js';
-import { addTrip, rememberStation, saveFailed, useStore } from '../store.js';
+import { addTrip, rememberRoute, rememberStation, saveFailed, useStore } from '../store.js';
 import { Clock, DataCredit, Icon, Loading, Notice, ViewHeader, distanceText, go, hrefFor, plural } from '../ui.js';
 import { StationPicker } from './find.js';
 
@@ -18,6 +18,7 @@ const dateText = (date) => dayLabelYear(`${date}T12:00:00Z`, 'UTC');
 
 export function PastRideView() {
   const [, redraw] = useState(0);
+  const store = useStore();
   const [picking, setPicking] = useState(null);
   const [problem, setProblem] = useState('');
   const update = (patch) => { Object.assign(past, patch); setProblem(''); redraw((n) => n + 1); };
@@ -33,6 +34,7 @@ export function PastRideView() {
     if (past.from.id === past.to.id) { setProblem('Choose two different places.'); return; }
     if (!past.date) { setProblem('Choose the date you travelled.'); return; }
     if (past.date > today()) { setProblem('That date is still to come. For a future train, use Find.'); return; }
+    rememberRoute(past.from, past.to);
     go('/passport/trains', { d: past.date });
   }
 
@@ -56,6 +58,12 @@ export function PastRideView() {
         <button class="primary" onClick=${show}>Show trains</button>
         <a class="linkbtn is-center" href=${hrefFor('/passport/manual')}>Enter a train by hand</a>
       </section>
+      ${store.routes.length ? html`
+        <section class="suggest">
+          <h2>Your routes</h2>
+          <ul>${store.routes.map((r) => html`
+            <li key=${`${r.from.id}${r.to.id}`}><button onClick=${() => update({ from: r.from, to: r.to })}><span>${r.from.name} to ${r.to.name}</span><small>Use this</small></button></li>`)}</ul>
+        </section>` : null}
       ${picking ? html`<${StationPicker} cities=${true} title=${picking === 'from' ? 'Where you left from' : 'Where you arrived'} onPick=${pick} onClose=${() => setPicking(null)}/>` : null}
     </div>`;
 }

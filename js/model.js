@@ -522,6 +522,19 @@ export function journeysOnDay(itineraries, { date, cityFrom = false, cityTo = fa
   return [...kept.values()].sort((a, b) => new Date(a.start) - new Date(b.start));
 }
 
+// Search results from a whole city: no local hops, and each set of trains listed once.
+export function cityJourneys(itineraries, { cityFrom, cityTo, after = 0 }) {
+  const kept = new Map();
+  for (const it of itineraries) {
+    const j = { ...it, ...journeyOf(trimLocalHops(it.trains, cityFrom, cityTo)) };
+    if (+new Date(j.start) < after) continue;
+    const key = j.trains.map((t) => t.tripId).join('+');
+    const other = kept.get(key);
+    if (!other || j.minutes > other.minutes) kept.set(key, { ...j, cancelled: j.trains.some((t) => t.cancelled) });
+  }
+  return [...kept.values()];
+}
+
 // Timetables a month or more back are gone, so older trips borrow the nearest coming day with the
 // same weekday. The days around Christmas and New Year are skipped because trains run differently.
 export function similarDay(date, today) {
@@ -625,6 +638,7 @@ export function passportStats(trips, year = null, now = Date.now()) {
   let anyApprox = false, longest = null, fastest = null;
   let longestTime = null, shortest = null, worstDelay = null, earliest = null, latest = null;
   let northernmost = null, southernmost = null;
+  let earlyRides = 0;
   let stopsPassed = 0, international = 0, scheduled = 0;
   const kinds = new Map(), routes = new Map(), days = new Map(), countryRides = new Map(), yearKm = new Map();
   const weekdays = Array(7).fill(0); // Monday first
@@ -659,6 +673,7 @@ export function passportStats(trips, year = null, now = Date.now()) {
     add(days, day);
     add(yearKm, day.slice(0, 4), facts.km);
     weekdays[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7] += 1;
+    if (clock >= '04:00' && clock < '06:00') earlyRides += 1;
     dayparts[Math.floor(+clock.slice(0, 2) / 6)] += 1;
     const ends = [...new Set([trip.countries?.from, trip.countries?.to].filter(Boolean).map((c) => c.toUpperCase()))];
     ends.forEach((c) => add(countryRides, c));
@@ -696,7 +711,7 @@ export function passportStats(trips, year = null, now = Date.now()) {
     averageDelay: liveRides ? lateMinutes / liveRides : 0,
     dayCount: days.size,
     busiestDay: byCount(days)[0] || null,
-    stopsPassed, international,
+    stopsPassed, international, earlyRides,
     routeCount: routes.size,
     kinds: byCount(kinds), topRoutes: byCount(routes).slice(0, 5), topOperators: byCount(operators).slice(0, 5),
     topStations: [...stations.values()].sort((a, b) => b.count - a.count).slice(0, 5).map((x) => [x.name, x.count]),
@@ -705,6 +720,77 @@ export function passportStats(trips, year = null, now = Date.now()) {
     weekdays, dayparts, shortest, longestTime, earliest, latest, northernmost, southernmost, worstDelay,
     earthLaps: km / 40075,
   };
+}
+
+// Two saved trains that look like one trip: the second leaves from about where the first arrives, within a few hours.
+const CHANGE_LIMIT_MIN = 360, CHANGE_LIMIT_KM = 3;
+
+export function connectionBetween(prev, next) {
+  const a = toStop2(prev), b = fromStop(next);
+  if (haversineKm([a.lat, a.lon], [b.lat, b.lon]) > CHANGE_LIMIT_KM) return null;
+  if (minutesBetween(a.schedArr, b.schedDep) < 0) return null;
+  const minutes = transferMinutes(prev, next);
+  return minutes > CHANGE_LIMIT_MIN ? null : { minutes, station: a.name, ...transferRating(minutes) };
+}
+
+// Passport stamps. Each is a number to reach, so the ones still to earn can show how far along they are.
+export function stamps(s) {
+  const kind = (name) => s.kinds.find(([k]) => k === name)?.[1] || 0;
+  const list = [
+    ['rides-1', '1', 'First ride', 'Finish a train', s.rides.length, 1],
+    ['rides-10', '10', 'Regular', 'Finish 10 rides', s.rides.length, 10],
+    ['rides-50', '50', 'Season ticket', 'Finish 50 rides', s.rides.length, 50],
+    ['km-1000', '1K', 'Thousand club', 'Ride 1,000 km', s.km, 1000],
+    ['km-10000', '10K', 'Long hauler', 'Ride 10,000 km', s.km, 10000],
+    ['km-40075', '40K', 'Round the world', 'Ride 40,075 km', s.km, 40075],
+    ['border', '⇄', 'Border crosser', 'Cross a border by train', s.international, 1],
+    ['countries-5', '5', 'Five countries', 'Ride in 5 countries', s.countries.length, 5],
+    ['night', '☾', 'Sleeper', 'Take a night train', kind('Night train'), 1],
+    ['fast', '»', 'High speed', 'Take a high-speed train', kind('High-speed'), 1],
+    ['early', '☼', 'Early start', 'Leave between 4:00 and 6:00', s.earlyRides, 1],
+    ['long', '8h', 'All day long', 'Ride 8 hours on one train', s.longestTime?.minutes || 0, 480],
+    ['stations-20', '20', 'Station collector', 'Use 20 stations', s.stationCount, 20],
+    ['operators-5', '5', 'Five operators', 'Ride with 5 operators', s.operatorCount, 5],
+    ['busy-day', '3', 'Triple header', 'Take 3 trains in a day', s.busiestDay?.[1] || 0, 3],
+  ];
+  return list.map(([id, mark, title, how, have, need]) => ({ id, mark, title, how, done: have >= need, share: Math.min(1, have / need) }));
+}
+
+// A link that opens Google Calendar with the train filled in.
+export function calendarLink(t, { place = '', url = '' } = {}) {
+  const from = fromStop(t), to = toStop2(t);
+  const utc = (iso) => new Date(iso).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const details = [t.operator, from.track ? `Platform ${from.track}` : '', place, url].filter(Boolean).join('\n');
+  return `https://calendar.google.com/calendar/render?${new URLSearchParams({
+    action: 'TEMPLATE', text: `${trainName(t)}: ${from.name} to ${to.name}`, dates: `${utc(from.dep)}/${utc(to.arr)}`, location: from.name, details,
+  })}`;
+}
+
+const icsText = (s) => s.replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\n/g, '\\n');
+// Calendar files allow 75 bytes a line, and station names are not all plain letters.
+function icsFold(line) {
+  const size = (s) => new TextEncoder().encode(s).length;
+  const out = [''];
+  for (const ch of line) {
+    if (size(out[out.length - 1] + ch) > 74) out.push(' ');
+    out[out.length - 1] += ch;
+  }
+  return out.join('\r\n');
+}
+
+// The same as a calendar file, with alerts a day and an hour before.
+export function calendarFile(t, { place = '', url = '' } = {}, now = Date.now()) {
+  const from = fromStop(t), to = toStop2(t);
+  const utc = (iso) => new Date(iso).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const title = `${trainName(t)}: ${from.name} to ${to.name}`;
+  const alarm = (before) => ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(title)}`, `TRIGGER:-${before}`, 'END:VALARM'];
+  return `${[
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Milepost//EN', 'BEGIN:VEVENT',
+    `UID:${encodeURIComponent(`${t.tripId || trainName(t)}-${utc(from.schedDep)}`)}@milepost`, `DTSTAMP:${utc(now)}`,
+    `DTSTART:${utc(from.dep)}`, `DTEND:${utc(to.arr)}`, `SUMMARY:${icsText(title)}`, `LOCATION:${icsText(from.name)}`,
+    `DESCRIPTION:${icsText([t.operator, from.track ? `Platform ${from.track}` : '', place, url].filter(Boolean).join('\n'))}`,
+    ...alarm('P1D'), ...alarm('PT1H'), 'END:VEVENT', 'END:VCALENDAR',
+  ].map(icsFold).join('\r\n')}\r\n`;
 }
 
 // Totals for a handful of saved trains, finished or not.

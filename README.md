@@ -6,11 +6,13 @@ Open the app in Safari on an iPhone, tap Share, then Add to Home Screen.
 
 ## What it does
 
-- Search between any two stations and compare trains by time, length and changes
+- Search between any two cities or stations and compare trains by time, length and changes
 - See the operator, train, platform and live delay where the operator publishes it
 - Follow a train along a strip map of its line, with distances and an estimated position
 - Build an on-time record for the trains you watch
 - Add trains you have already taken by city and date, then pick yours from that day's trains
+- Put a train in your calendar, or send a link so someone else can follow it
+- Keep your seat, booking code and notes with a train
 - Keep a Passport of the distance, operators, stations and countries you have ridden
 
 Your trains and Passport stay on your phone. There are no accounts and no server.

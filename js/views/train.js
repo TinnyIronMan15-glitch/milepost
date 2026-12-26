@@ -2,11 +2,12 @@ import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { countryAt, fetchRun } from '../api.js';
 import { MapView } from '../mapview.js';
 import {
-  ON_TIME_LIMIT_MIN, dayKey, dayLabel, dayLabelYear, estimatePosition, formatDuration, fromStop, onTimeSummary, parseTrainLeg, positionCoord,
+  ON_TIME_LIMIT_MIN, calendarFile, calendarLink, dayKey, dayLabel, dayLabelYear, estimatePosition, formatDuration, fromStop, onTimeSummary, parseTrainLeg, positionCoord,
   ridePoints, serviceKey, toStopOf, trainKind, trainName, trainStatus, tripFacts, withFullRun,
 } from '../model.js';
 import { serviceInfo } from '../services.js';
 import { addTrip, findTrip, isWatched, removeTrip, runsFor, saveFailed, toggleWatch, tripById, updateTrip, useStore } from '../store.js';
+import { followLink, shareFile, shareTrain } from '../share.js';
 import { recordIfFinished } from '../track.js';
 import {
   Clock, DataCredit, Icon, Loading, Notice, Status, StopTime, ViewHeader, distanceText, goBack, session, speedText, trainKey, useNow, usePrefs,
@@ -160,6 +161,68 @@ function OnTimeRecord({ train }) {
     </section>`;
 }
 
+const TICKET_FIELDS = [
+  { id: 'coach', label: 'Coach', hint: '4' },
+  { id: 'seat', label: 'Seat', hint: '12A' },
+  { id: 'booking', label: 'Booking code', hint: 'ABC123', wide: true },
+];
+
+export const ticketText = (ticket) => [ticket?.coach ? `Coach ${ticket.coach}` : '', ticket?.seat ? `Seat ${ticket.seat}` : ''].filter(Boolean).join(', ');
+
+function Ticket({ trip }) {
+  const saved = trip.ticket || {};
+  const filled = Object.values(saved).some(Boolean);
+  const [draft, setDraft] = useState(null);
+  const set = (id) => (e) => setDraft({ ...draft, [id]: e.target.value });
+
+  function save(e) {
+    e.preventDefault();
+    updateTrip(trip.id, { ticket: Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v.trim()])) });
+    setDraft(null);
+  }
+
+  return html`
+    <section class="block">
+      <h2>Your ticket</h2>
+      ${draft ? html`
+        <form class="ticketform" onSubmit=${save}>
+          ${TICKET_FIELDS.map((f) => html`
+            <label key=${f.id} class=${`field ${f.wide ? 'wide' : ''}`}>${f.label}<input type="text" autocomplete="off" maxlength="30" placeholder=${`For example, ${f.hint}`} value=${draft[f.id] || ''} onInput=${set(f.id)}/></label>`)}
+          <label class="field wide">Notes<textarea rows="3" maxlength="500" onInput=${set('note')} value=${draft.note || ''}></textarea></label>
+          <button class="primary wide" type="submit">Save</button>
+        </form>` : filled ? html`
+        <table class="details"><tbody>
+          ${TICKET_FIELDS.filter((f) => saved[f.id]).map((f) => html`<tr key=${f.id}><th scope="row">${f.label}</th><td>${saved[f.id]}</td></tr>`)}
+          ${saved.note ? html`<tr><th scope="row">Notes</th><td class="note">${saved.note}</td></tr>` : null}
+        </tbody></table>
+        <button class="linkbtn" onClick=${() => setDraft(saved)}>Edit</button>` : html`
+        <p class="block-text">Keep your seat, booking code and notes with this train. They stay on this phone.</p>
+        <button class="togglebtn" onClick=${() => setDraft({})}><${Icon} name="plus" size=${20}/>Add seat or notes</button>`}
+    </section>`;
+}
+
+function SendOut({ train, trip, finished }) {
+  const [said, setSaid] = useState('');
+  const extra = { place: ticketText(trip?.ticket), url: followLink(train) };
+  const toFile = () => shareFile(new File([calendarFile(train, extra)], 'train.ics', { type: 'text/calendar' }));
+  return html`
+    ${finished ? null : html`
+      <section class="block">
+        <h2>Remind me</h2>
+        <p class="block-text">Milepost can't alert you while it's closed, but your calendar can. The Apple Calendar file has alerts a day and an hour before.</p>
+        <div class="pair">
+          <a class="outbtn" href=${calendarLink(train, extra)} target="_blank" rel="noopener">Google Calendar</a>
+          <button class="outbtn" onClick=${async () => setSaid(await toFile())}>Apple Calendar</button>
+        </div>
+      </section>`}
+    <section class="block">
+      <h2>Share</h2>
+      ${!finished && extra.url ? html`<p class="block-text">Whoever gets the link can follow this train in their browser. It shows the train, never your seat or notes.</p>` : null}
+      <button class="togglebtn" onClick=${async () => setSaid(await shareTrain(train))}><${Icon} name="share" size=${20}/>Share this train</button>
+      ${said ? html`<p class="block-note" role="status">${said}</p>` : null}
+    </section>`;
+}
+
 export function TrainView({ q }) {
   const saved = q.saved ? tripById(q.saved) : null;
   const [train, setTrain] = useState(() => saved?.train || session.trains.get(trainKey(q.trip, q.from)) || null);
@@ -276,6 +339,8 @@ export function TrainView({ q }) {
           ${saveFailed() ? html`<p class="formnote">Your phone would not save this. Free up some storage and try again.</p>` : null}
         </div>
 
+        ${trip ? html`<${Ticket} key=${trip.id} trip=${trip}/>` : null}
+        <${SendOut} train=${train} trip=${trip} finished=${status.phase === 'after'}/>
         <${StripMap} train=${train} pos=${pos} phase=${status.phase} units=${prefs.units}/>
         <${TripFacts} train=${train} units=${prefs.units}/>
         ${train.tripId ? html`<${OnTimeRecord} train=${train}/>` : null}

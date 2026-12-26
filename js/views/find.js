@@ -1,7 +1,7 @@
 import { html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
 import { searchCities, searchStations } from '../api.js';
 import { dayKey, clockAt, flag, stationTimeToUtc } from '../model.js';
-import { rememberStation, setPrefs, useStore } from '../store.js';
+import { rememberRoute, rememberStation, setPrefs, useStore } from '../store.js';
 import { DataCredit, Icon, go, hrefFor } from '../ui.js';
 
 // Kept outside the component so the form survives a trip to the results and back.
@@ -108,11 +108,12 @@ export function FindView() {
   }
 
   function search(from = form.from, to = form.to) {
-    if (!from || !to) { setProblem('Choose both stations to search.'); return; }
-    if (from.id === to.id) { setProblem('Choose two different stations.'); return; }
+    if (!from || !to) { setProblem('Choose where you leave from and where you arrive.'); return; }
+    if (from.id === to.id) { setProblem('Choose two different places.'); return; }
     const at = form.when === 'pick' && form.date && form.time
       ? stationTimeToUtc(form.date, form.time, from.tz)
       : new Date().toISOString();
+    rememberRoute(from, to);
     go('/results', { f: from.id, fn: from.name, t: to.id, tn: to.name, at, tz: from.tz });
   }
 
@@ -150,14 +151,14 @@ export function FindView() {
           <button class=${`routefield ${form.from ? '' : 'is-empty'}`} onClick=${() => setPicking('from')}>
             <i class="node" aria-hidden="true"></i>
             <small>From</small>
-            <b>${form.from?.name || 'Choose a station'}</b>
+            <b>${form.from?.name || 'City or station'}</b>
           </button>
           <button class=${`routefield ${form.to ? '' : 'is-empty'}`} onClick=${() => setPicking('to')}>
             <i class="node" aria-hidden="true"></i>
             <small>To</small>
-            <b>${form.to?.name || 'Choose a station'}</b>
+            <b>${form.to?.name || 'City or station'}</b>
           </button>
-          <button class="iconbtn swap" aria-label="Swap stations" onClick=${() => update({ from: form.to, to: form.from })}><${Icon} name="swap" size=${22}/></button>
+          <button class="iconbtn swap" aria-label="Swap places" onClick=${() => update({ from: form.to, to: form.from })}><${Icon} name="swap" size=${22}/></button>
         </div>
 
         <div class="segmented" role="group" aria-label="When">
@@ -175,6 +176,18 @@ export function FindView() {
         <button class="primary" onClick=${() => search()}>Find trains</button>
       </section>
 
+      ${store.routes.length ? html`
+        <section class="suggest">
+          <h2>Your routes</h2>
+          <ul>
+            ${store.routes.map((r) => html`
+              <li key=${`${r.from.id}${r.to.id}`}>
+                <button onClick=${() => { update({ from: r.from, to: r.to, when: 'now' }); search(r.from, r.to); }}>
+                  <span>${r.from.name} to ${r.to.name}</span><small>Leave now</small>
+                </button>
+              </li>`)}
+          </ul>
+        </section>` : html`
       <section class="suggest">
         <h2>Try a route</h2>
         <ul>
@@ -186,10 +199,10 @@ export function FindView() {
               </button>
             </li>`)}
         </ul>
-      </section>
+      </section>`}
       <${DataCredit}/>
 
-      ${picking ? html`<${StationPicker} title=${picking === 'from' ? 'Departure station' : 'Arrival station'}
+      ${picking ? html`<${StationPicker} cities=${true} title=${picking === 'from' ? 'Where you leave from' : 'Where you arrive'}
           onPick=${pick} onClose=${() => setPicking(null)}/>` : null}
     </div>`;
 }

@@ -5,13 +5,15 @@ import { fromStop, serviceKey, simplifyLine, toStopOf, trainName } from './model
 const KEY = 'milepost.v1';
 const MAX_RUNS = 120;
 const MAX_RECENT = 8;
+const MAX_ROUTES = 4;
 
 const empty = () => ({
   v: 1,
   trips: [],      // saved trains: { id, addedAt, manual, countries, train }
   watches: [],    // trains logged for on-time history: { key, name, operator, stopId, stopName, tz, clock, match, lastChecked }
   runs: {},       // serviceKey -> [{ date, delay, cancelled, stop }]
-  recents: [],    // stations picked recently
+  recents: [],    // stations and cities picked recently
+  routes: [],     // pairs searched recently: { from, to }
   prefs: { hour12: defaultHour12(), units: 'km', installDismissed: false },
 });
 
@@ -71,6 +73,11 @@ export function setPrefs(patch) {
 export function rememberStation(station) {
   const recents = [station, ...state.recents.filter((s) => s.id !== station.id)].slice(0, MAX_RECENT);
   commit({ ...state, recents });
+}
+
+export function rememberRoute(from, to) {
+  const same = (r) => r.from.id === from.id && r.to.id === to.id;
+  commit({ ...state, routes: [{ from, to }, ...state.routes.filter((r) => !same(r))].slice(0, MAX_ROUTES) });
 }
 
 /* Saved trains */

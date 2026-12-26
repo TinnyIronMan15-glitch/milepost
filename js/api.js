@@ -1,6 +1,6 @@
 import { API_BASE, DAILY_SEARCH_LIMIT } from './config.js';
 import {
-  RAIL_MODES, cleanStation, dayKey, haversineKm, journeysOnDay, moveTrain, parseItinerary, parseTrainLeg, similarDay, stationTimeToUtc, tripLeg, withFullRun,
+  RAIL_MODES, cityJourneys, cleanStation, dayKey, haversineKm, journeysOnDay, moveTrain, parseItinerary, parseTrainLeg, similarDay, stationTimeToUtc, tripLeg, withFullRun,
 } from './model.js';
 
 const MODES = RAIL_MODES.join(',');
@@ -127,11 +127,26 @@ export function uniqueStations(stations) {
   return kept;
 }
 
-export async function planJourneys({ from, to, time, cursor }, signal) {
+// How far a station may be from the middle of a city, as 45 minutes by bike. Walking misses
+// stations on the edge of town, such as Kingston, Ontario.
+const CITY_REACH = 2700;
+const isCity = (id) => /^-?[\d.]+,-?[\d.]+$/.test(id); // a city's id is its coordinate
+
+const cityParams = (cityFrom, cityTo) => ({
+  ...(cityFrom ? { preTransitModes: 'BIKE', maxPreTransitTime: CITY_REACH } : {}),
+  ...(cityTo ? { postTransitModes: 'BIKE', maxPostTransitTime: CITY_REACH } : {}),
+});
+
+export async function planJourneys(query, signal) {
+  const { from, to, time, cursor } = query;
+  const cityFrom = isCity(from), cityTo = isCity(to);
   const params = {
     fromPlace: from,
     toPlace: to,
-    time,
+    // Someone in the city may already be at the station, so look from earlier and drop what has left.
+    time: cityFrom ? new Date(+new Date(time) - CITY_REACH * 1000).toISOString() : time,
+    searchWindow: cityFrom ? CITY_REACH * 2 : undefined,
+    ...cityParams(cityFrom, cityTo),
     transitModes: MODES,
     numItineraries: 8,
     pageCursor: cursor,
@@ -143,20 +158,18 @@ export async function planJourneys({ from, to, time, cursor }, signal) {
   if (cached) return cached;
   countSearch();
   const data = await get('/v6/plan', params, { signal });
+  const tidy = (list) => (cityFrom || cityTo ? cityJourneys(list, { cityFrom, cityTo, after: cityFrom && !cursor ? +new Date(time) : 0 }) : list);
   const result = {
     from: data.from,
     to: data.to,
-    itineraries: (data.itineraries || []).map(parseItinerary).filter(Boolean),
+    itineraries: tidy((data.itineraries || []).map(parseItinerary).filter(Boolean)),
     next: data.nextPageCursor || '',
     previous: data.previousPageCursor || '',
   };
+  if (!result.itineraries.length && data.itineraries?.length && !cursor && result.next) return planJourneys({ ...query, cursor: result.next }, signal);
   toCache(key, result, 120);
   return result;
 }
-
-// How far a station may be from the middle of a city, as 45 minutes by bike. Walking misses
-// stations on the edge of town, such as Kingston, Ontario.
-const CITY_REACH = 2700;
 
 async function searchDay(from, to, date, signal) {
   const params = {
@@ -170,8 +183,7 @@ async function searchDay(from, to, date, signal) {
     language: LANGUAGE,
     detailedTransfers: false,
     detailedLegs: false, // no route lines: a busy day is 10 times smaller without them
-    ...(from.city ? { preTransitModes: 'BIKE', maxPreTransitTime: CITY_REACH } : {}),
-    ...(to.city ? { postTransitModes: 'BIKE', maxPostTransitTime: CITY_REACH } : {}),
+    ...cityParams(from.city, to.city),
   };
   const key = `day|${JSON.stringify(params)}`;
   const cached = fromCache(key);

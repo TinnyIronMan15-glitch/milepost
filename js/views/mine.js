@@ -1,9 +1,10 @@
 import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import {
-  dayKey, dayLabel, formatDuration, fromStop, minutesBetween, onTimeSummary, sumTrips, toStopOf, trainName, trainStatus, tripFacts, untilLabel,
+  connectionBetween, dayKey, dayLabel, formatDuration, fromStop, minutesBetween, onTimeSummary, sumTrips, toStopOf, trainName, trainStatus, tripFacts, untilLabel,
 } from '../model.js';
 import { removeWatch, useStore } from '../store.js';
 import { catchUp } from '../track.js';
+import { ticketText } from './train.js';
 import { Clock, Icon, Notice, Status, distanceText, go, hrefFor, plural, speedText, useNow } from '../ui.js';
 
 const linkTo = (trip) => hrefFor('/train', { trip: trip.train.tripId, from: fromStop(trip.train).id, to: toStopOf(trip.train).id, saved: trip.id });
@@ -37,7 +38,7 @@ function NextTrain({ trip, now, units }) {
         <span class="end"><${Clock} iso=${to.arr} tz=${to.tz}/><b>${to.name}</b></span>
       </span>
       <span class="nexttrain-line" aria-hidden="true"><i style=${{ width: `${riding ? done : 0}%` }}></i></span>
-      <span class="nexttrain-who">${who(t)}</span>
+      <span class="nexttrain-who">${who(t)}${ticketText(trip.ticket) ? html`<b>${ticketText(trip.ticket)}</b>` : null}</span>
       <span class="statrow">
         <span><small>Distance</small><b>${distanceText(f.km, units, f.approx)}</b></span>
         <span><small>Time on board</small><b>${formatDuration(f.minutes)}</b></span>
@@ -49,7 +50,12 @@ function NextTrain({ trip, now, units }) {
     </a>`;
 }
 
-function TrainRow({ trip, now, units }) {
+const Connection = ({ link }) => (link ? html`
+  <p class=${`transfer is-${link.code}`}><b>${link.label}.</b> ${link.minutes >= 0
+    ? `${formatDuration(link.minutes)} to change at ${link.station}.`
+    : `Your first train now arrives ${formatDuration(-link.minutes)} after the next one leaves.`}</p>` : null);
+
+function TrainRow({ trip, now, units, link }) {
   const t = trip.train;
   const from = fromStop(t), to = toStopOf(t);
   const status = trainStatus(t, now);
@@ -59,6 +65,7 @@ function TrainRow({ trip, now, units }) {
   const showStatus = !finished || status.live;
   return html`
     <li>
+      <${Connection} link=${link}/>
       <a class="trip" href=${linkTo(trip)}>
         <span class="trip-date"><b>${part(from.schedDep, from.tz, { day: 'numeric' })}</b><small>${part(from.schedDep, from.tz, { weekday: 'short' })}</small></span>
         <span class="trip-main">
@@ -97,12 +104,12 @@ function byMonth(trips) {
   return [...groups.values()];
 }
 
-function MonthGroup({ group, now, units, withTotal }) {
+function MonthGroup({ group, now, units, withTotal, links }) {
   const n = sumTrips(group.trips);
   return html`
     <section class="tripgroup">
       <header><h2>${group.title}</h2>${withTotal ? html`<span>${plural(n.rides, 'ride')}, ${distanceText(n.km, units)}</span>` : null}</header>
-      <ul>${group.trips.map((t) => html`<${TrainRow} key=${t.id} trip=${t} now=${now} units=${units}/>`)}</ul>
+      <ul>${group.trips.map((t) => html`<${TrainRow} key=${t.id} trip=${t} now=${now} units=${units} link=${links?.get(t.id)}/>`)}</ul>
     </section>`;
 }
 
@@ -152,6 +159,8 @@ export function MineView() {
 
   const next = coming.find((t) => !t.train.cancelled) || null;
   const later = coming.filter((t) => t !== next);
+  const running = coming.filter((t) => !t.train.cancelled);
+  const links = new Map(running.slice(1).map((t, i) => [t.id, connectionBetween(running[i].train, t.train)]));
   const months = byMonth(past);
   const monthsShown = showAll ? months : months.slice(0, FIRST_MONTHS);
   const addPast = html`<a class="outbtn" href=${hrefFor('/passport/add')}>Add a past train</a>`;
@@ -181,7 +190,7 @@ export function MineView() {
               Trains you add from Find show here until they arrive.
             <//>`}
           ${coming.length > 1 ? html`<${Totals} trips=${coming} units=${units} label="Trains ahead"/>` : null}
-          ${byMonth(later).map((g) => html`<${MonthGroup} key=${g.key} group=${g} now=${now} units=${units}/>`)}` : null}
+          ${byMonth(later).map((g) => html`<${MonthGroup} key=${g.key} group=${g} now=${now} units=${units} links=${links}/>`)}` : null}
 
         ${tab === 'past' ? html`
           ${past.length ? html`
