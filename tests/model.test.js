@@ -4,7 +4,7 @@ import {
   decodePolyline, haversineKm, simplifyLine, stopDistances, parseItinerary, parseTrainLeg, trainStatus, withFullRun,
   fromStop, toStopOf, estimatePosition, positionCoord, formatDuration, stationTimeToUtc, tripFacts, onTimeSummary,
   passportStats, serviceKey, trainName, trainLabel, trainKind, transferRating, clockAt, timeParts, nextMilepost, manualTrain, flag, ridePoints,
-  cleanStation, operatorName, journeysOnDay, similarDay, moveTrain, retimeTrain, sumTrips, cityJourneys, connectionBetween, calendarFile, calendarLink, stamps,
+  cleanStation, operatorName, journeysOnDay, similarDay, moveTrain, retimeTrain, sumTrips, cityJourneys, connectionBetween, calendarFile, calendarLink, stamps, boardRow, skyText, goalProgress, goalYearFor,
 } from '../js/model.js';
 import { serviceInfo } from '../js/services.js';
 
@@ -396,4 +396,29 @@ test('stamps are earned from the stats', () => {
   const got = (trips) => stamps(passportStats(trips, null, now)).filter((x) => x.done).map((x) => x.id);
   assert.deepEqual(got([]), []);
   assert.deepEqual(got([{ id: 'a', countries: { from: 'CA', to: 'US' }, train: parseTrainLeg(leg()) }]), ['rides-1', 'border']);
+});
+
+// Both rows were returned by the live service.
+test('board rows read delays and tidy headsigns', () => {
+  const late = boardRow({ tripId: 't', displayName: 'VIA Rail', tripShortName: '54', agencyName: 'VIA Rail', headsign: 'Ottawa', realTime: true,
+    place: { stopId: 'k', name: 'Kingston', tz: 'America/Toronto', scheduledDeparture: '2026-12-26T01:18:00Z', departure: '2026-12-26T03:31:00Z' } }, false);
+  assert.equal(late.late, 133);
+  assert.equal(late.name, 'VIA Rail 54');
+  assert.equal(late.place, 'Ottawa');
+  const go = boardRow({ tripId: 'g', displayName: 'KI', agencyName: 'GO Transit', headsign: 'Union Station GO 22:48 - Kitchener GO 00:38', tripTo: { name: 'Kitchener GO' }, tripFrom: { name: 'Union Station GO' }, realTime: false,
+    place: { name: 'Union Station GO', scheduledDeparture: '2026-12-26T03:48:00Z', departure: '2026-12-26T03:48:00Z' } }, false);
+  assert.equal(go.place, 'Kitchener GO');
+  assert.equal(go.live, false);
+});
+
+test('weather codes and yearly goals', () => {
+  assert.equal(skyText(0), 'clear');
+  assert.equal(skyText(63), 'rain');
+  assert.equal(skyText(75), 'snow');
+  assert.equal(skyText(95), 'thunderstorms');
+  const g = goalProgress(400, 1000, new Date(2026, 6, 1));
+  assert.equal(g.perMonth, 100);
+  assert.equal(goalYearFor(new Date(2026, 11, 25)), 2027);
+  assert.equal(goalYearFor(new Date(2026, 11, 1)), 2026);
+  assert.equal(goalProgress(1200, 1000).done, true);
 });

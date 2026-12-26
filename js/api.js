@@ -1,4 +1,4 @@
-import { API_BASE, DAILY_SEARCH_LIMIT } from './config.js';
+import { API_BASE, DAILY_SEARCH_LIMIT, WEATHER_BASE } from './config.js';
 import {
   RAIL_MODES, cityJourneys, cleanStation, dayKey, haversineKm, journeysOnDay, moveTrain, parseItinerary, parseTrainLeg, similarDay, stationTimeToUtc, tripLeg, withFullRun,
 } from './model.js';
@@ -242,6 +242,41 @@ export async function fetchArrivals({ stopId, time, windowSeconds }, signal) {
     stopId, time, arriveBy: true, window: windowSeconds, n: 1, mode: MODES, language: LANGUAGE, withAlerts: false,
   }, { signal, ttl: 300 });
   return data.stopTimes || [];
+}
+
+// A live board for one station, or for every station around a point.
+export async function fetchBoard({ stopId, center, km, arriving, cursor }, signal) {
+  const data = await get('/v6/stoptimes', {
+    ...(stopId ? { stopId, radius: 200 } : { center, radius: km * 1000 }),
+    ...(arriving ? { arriveBy: true, direction: 'LATER' } : {}),
+    time: new Date().toISOString(), n: 30, mode: MODES, language: LANGUAGE, withAlerts: false, pageCursor: cursor,
+  }, { signal });
+  return { items: data.stopTimes || [], next: data.nextPageCursor || '' };
+}
+
+const FORECAST_DAYS = 15;
+
+// The forecast for one place and hour. Weather is an extra, so any problem just means none is shown.
+export async function fetchWeather({ lat, lon, iso, fahrenheit }, signal) {
+  const at = +new Date(iso);
+  if (at < Date.now() - 3600000 || at > Date.now() + FORECAST_DAYS * 86400000) return null;
+  const hour = new Date(Math.round(at / 3600000) * 3600000).toISOString().slice(0, 13) + ':00';
+  const query = new URLSearchParams({
+    latitude: lat.toFixed(2), longitude: lon.toFixed(2), hourly: 'temperature_2m,precipitation_probability,weather_code',
+    start_hour: hour, end_hour: hour, timezone: 'GMT', temperature_unit: fahrenheit ? 'fahrenheit' : 'celsius',
+  });
+  const url = `${WEATHER_BASE}?${query}`;
+  const cached = fromCache(url);
+  if (cached) return cached;
+  try {
+    const res = await fetch(url, { signal });
+    if (!res.ok) return null;
+    const h = (await res.json()).hourly;
+    if (h?.temperature_2m?.[0] == null) return null;
+    const value = { degrees: Math.round(h.temperature_2m[0]), code: h.weather_code[0], wet: h.precipitation_probability?.[0] ?? null };
+    toCache(url, value, 1800);
+    return value;
+  } catch { return null; }
 }
 
 export async function countryAt(lat, lon, signal) {

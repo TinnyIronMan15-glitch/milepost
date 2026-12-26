@@ -81,6 +81,8 @@ const PATHS = {
   settings: html`<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>`,
   close: html`<path d="M6 6l12 12M18 6 6 18"/>`,
   watch: html`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>`,
+  board: html`<rect x="3.5" y="4.5" width="17" height="12" rx="2.5"/><path d="M7 8.7h6M7 12.3h4M16.5 8.7v.1M16.5 12.3v.1M12 16.5v4M8.5 20.5h7"/>`,
+  here: html`<path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15.2 12 21 12 21Z"/><circle cx="12" cy="10" r="2.4"/>`,
   share: html`<path d="M12 15V3.5M12 3.5 8 7.5M12 3.5l4 4M6.5 11H5v9.5h14V11h-1.5"/>`,
   link: html`<path d="M7 17 17 7M9 7h8v8"/>`,
   alert: html`<path d="M12 4 2.8 20h18.4L12 4Z"/><path d="M12 10v4.5M12 17.4v.1"/>`,

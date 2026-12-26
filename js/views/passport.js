@@ -1,10 +1,10 @@
 import { html, useMemo, useState } from '../../vendor/preact-htm.js';
 import { MapView } from '../mapview.js';
 import {
-  ON_TIME_LIMIT_MIN, dayLabelYear, flag, formatDuration, fromStop, kmToMiles, manualTrain, nextMilepost, passportStats, ridePoints, rideYears, stamps, stationTimeToUtc,
+  ON_TIME_LIMIT_MIN, dayLabelYear, flag, formatDuration, fromStop, goalProgress, goalYearFor, kmToMiles, manualTrain, nextMilepost, passportStats, ridePoints, rideYears, stamps, stationTimeToUtc,
   timeParts, toStopOf, trainName,
 } from '../model.js';
-import { addTrip, rememberStation, useStore } from '../store.js';
+import { addTrip, rememberStation, setPrefs, useStore } from '../store.js';
 import { countryAt } from '../api.js';
 import { Icon, Notice, ViewHeader, distanceText, go, hrefFor, plural, speedText } from '../ui.js';
 import { passportPicture, shareFile } from '../share.js';
@@ -74,6 +74,36 @@ const DayColumns = ({ counts }) => {
     </ul>`;
 };
 
+const GOALS = [1000, 2500, 5000, 10000];
+
+// A distance to aim for this calendar year. Goals are round numbers in the units you use.
+function YearGoal({ trips, units, goalKm, goalYear }) {
+  const [editing, setEditing] = useState(false);
+  const thisYear = new Date().getFullYear();
+  const year = String(!goalKm || editing ? goalYearFor() : Math.max(goalYear, thisYear));
+  const ahead = +year > thisYear;
+  const km = useMemo(() => passportStats(trips, year).km, [trips, year]);
+  const perKm = units === 'mi' ? kmToMiles(1) : 1;
+  const g = goalKm ? goalProgress(km, goalKm) : null;
+  const choose = (value) => { setPrefs({ goalKm: value, goalYear: goalYearFor() }); setEditing(false); };
+  return html`
+    <section class="block">
+      <h2>${year} goal</h2>
+      ${g && !editing ? html`
+        <p class="goal-read"><b>${Math.floor(g.share * 100)}%</b> ${distanceText(km, units)} of ${distanceText(goalKm, units)}</p>
+        <span class="goal-track" aria-hidden="true"><i style=${{ width: `${g.share * 100}%` }}></i></span>
+        <p class="block-note">${ahead ? `Starts January 1. That's about ${distanceText(goalKm / 12, units)} a month.` : g.done ? 'You did it. Time for a bigger one?'
+          : g.monthsLeft === 1 ? `${distanceText(g.left, units)} to go before the year ends.`
+          : `${distanceText(g.left, units)} to go, about ${distanceText(g.perMonth, units)} a month.`}</p>
+        <button class="linkbtn" onClick=${() => setEditing(true)}>Change goal</button>` : html`
+        <p class="block-text">How far do you want to ride in ${year}?</p>
+        <div class="goals">
+          ${GOALS.map((n) => html`<button key=${n} class="chip" aria-pressed=${Math.round(goalKm * perKm) === n} onClick=${() => choose(n / perKm)}>${distanceText(n / perKm, units)}</button>`)}
+          ${goalKm ? html`<button class="chip" onClick=${() => choose(0)}>No goal</button>` : null}
+        </div>`}
+    </section>`;
+}
+
 function Stamps({ s }) {
   const list = stamps(s);
   const [picked, setPicked] = useState('');
@@ -93,7 +123,7 @@ function Stamps({ s }) {
     </section>`;
 }
 
-function SharePicture({ s, units, year, total, lines }) {
+export function SharePicture({ s, units, year, total, lines }) {
   const [state, setState] = useState({ busy: false, said: '' });
   async function share() {
     setState({ busy: true, said: '' });
@@ -133,7 +163,7 @@ const rideLink = (trip) => hrefFor('/train', { trip: trip.train.tripId, from: fr
 
 const FIRST_RIDES = 10;
 
-function Stats({ s, units, year, years, hour12, total, lines }) {
+function Stats({ s, units, year, years, hour12, total, lines, trips, goalKm, goalYear }) {
   const [top, setTop] = useState('routes');
   const [allRides, setAllRides] = useState(false);
   const rides = [...s.rides].reverse();
@@ -155,6 +185,7 @@ function Stats({ s, units, year, years, hour12, total, lines }) {
 
     <section class="block is-tight"><${SharePicture} s=${s} units=${units} year=${year} total=${total} lines=${lines}/></section>
 
+    ${year ? null : html`<${YearGoal} trips=${trips} units=${units} goalKm=${goalKm} goalYear=${goalYear}/>`}
     ${year ? null : html`<${Stamps} s=${s}/>`}
 
     ${s.countries.length ? html`
@@ -294,8 +325,9 @@ export function PassportView() {
             </div>`}>
           Add the trains you have already taken by city and date. Trains in My Trains also count here once they finish.
         <//>` : html`
+        <a class="reviewlink" href=${hrefFor('/passport/review', { y: year || years[0] })}><span><b>Your ${year || years[0]} by train</b><small>See your year in review</small></span><i aria-hidden="true"><${Icon} name="back" size=${22}/></i></a>
         <div class="passmap"><${MapView} lines=${lines} globe=${true} label=${`Map of ${plural(s.rides.length, 'ride')}`}/></div>
-        <${Stats} s=${s} units=${units} year=${year} years=${years} hour12=${store.prefs.hour12} total=${shownDistance} lines=${lines}/>`}
+        <${Stats} s=${s} units=${units} year=${year} years=${years} hour12=${store.prefs.hour12} total=${shownDistance} lines=${lines} trips=${store.trips} goalKm=${store.prefs.goalKm} goalYear=${store.prefs.goalYear}/>`}
     </div>`;
 }
 

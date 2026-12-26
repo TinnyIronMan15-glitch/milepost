@@ -7,6 +7,9 @@ import { DataCredit, Icon, go, hrefFor } from '../ui.js';
 // Kept outside the component so the form survives a trip to the results and back.
 const form = { from: null, to: null, when: 'now', date: '', time: '' };
 
+// Fills in the form from elsewhere in the app, such as the way back from a saved train.
+export function presetSearch(patch) { Object.assign(form, patch); }
+
 const SUGGESTED = [
   { from: { q: 'Toronto Union', cc: 'CA', label: 'Toronto' }, to: { q: 'Montreal Central', cc: 'CA', label: 'Montréal' }, note: 'Canada' },
   { from: { q: 'Wien Hauptbahnhof', cc: 'AT', label: 'Vienna' }, to: { q: 'Praha hlavni nadrazi', cc: 'CZ', label: 'Prague' }, note: 'Austria to Czechia' },

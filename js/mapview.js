@@ -37,7 +37,7 @@ function boundsOf(lines) {
   return { w, e, s, n };
 }
 
-function Sketch({ lines, faint, marks }) {
+export function Sketch({ lines, faint, marks }) {
   const all = [...lines, ...faint];
   if (!all.length || !all.some((l) => l.length)) return null;
   const { w, e, s, n } = boundsOf(all);

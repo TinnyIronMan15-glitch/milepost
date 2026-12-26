@@ -14,7 +14,7 @@ const empty = () => ({
   runs: {},       // serviceKey -> [{ date, delay, cancelled, stop }]
   recents: [],    // stations and cities picked recently
   routes: [],     // pairs searched recently: { from, to }
-  prefs: { hour12: defaultHour12(), units: 'km', installDismissed: false },
+  prefs: { hour12: defaultHour12(), units: 'km', installDismissed: false, goalKm: 0, goalYear: 0 },
 });
 
 function defaultHour12() {

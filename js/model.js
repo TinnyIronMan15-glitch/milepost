@@ -329,6 +329,52 @@ export function serviceKey(t) {
   return `${op}|${(t.line || t.lineLong || 'line').toLowerCase()}@${clockAt(t.stops[0].schedDep, t.stops[0].tz)}`;
 }
 
+/* ---------- station boards ---------- */
+
+// One line of a live board. GO Transit writes its headsigns as "Union 22:47 - Oshawa 23:52", so
+// anything with a clock time in it gives way to the name of the last stop.
+export function boardRow(st, arriving) {
+  const p = st.place || {};
+  const sched = (arriving ? p.scheduledArrival : p.scheduledDeparture) || p.scheduledDeparture || p.scheduledArrival || '';
+  const time = (arriving ? p.arrival : p.departure) || sched;
+  const sign = st.headsign && !/\d{1,2}:\d{2}/.test(st.headsign) ? st.headsign : st.tripTo?.name || st.headsign;
+  const operator = operatorName(st.agencyName);
+  const cancelled = !!(st.cancelled || st.tripCancelled || p.cancelled);
+  return {
+    key: `${st.tripId}|${p.stopId}|${sched}`,
+    tripId: st.tripId,
+    stopId: p.stopId || '',
+    station: cleanStation(p.name),
+    place: cleanStation(arriving ? st.tripFrom?.name || sign : sign),
+    name: trainName({ display: st.displayName, number: st.tripShortName, line: st.routeShortName, lineLong: st.routeLongName, operator }),
+    sched, time, tz: p.tz || '',
+    track: p.track || p.scheduledTrack || '',
+    live: !!st.realTime,
+    late: st.realTime && !cancelled ? delayMinutes(sched, time) : 0,
+    cancelled,
+  };
+}
+
+/* ---------- weather ---------- */
+
+// World Meteorological Organization weather codes, grouped the way people talk.
+const SKY = [
+  [0, 'clear'], [2, 'partly cloudy'], [3, 'cloudy'], [48, 'foggy'], [57, 'drizzle'], [65, 'rain'], [67, 'freezing rain'],
+  [77, 'snow'], [82, 'showers'], [86, 'snow showers'], [99, 'thunderstorms'],
+];
+export const skyText = (code) => SKY.find(([top]) => code <= top)?.[1] || '';
+
+/* ---------- yearly goal ---------- */
+
+// With the year nearly over, a new goal is for the next one.
+export const goalYearFor = (now = new Date()) => now.getFullYear() + (now.getMonth() === 11 && now.getDate() >= 15 ? 1 : 0);
+
+export function goalProgress(km, goalKm, now = new Date()) {
+  const monthsLeft = 12 - now.getMonth();
+  const left = Math.max(0, goalKm - km);
+  return { share: Math.min(1, km / goalKm), left, perMonth: left / monthsLeft, done: left === 0, monthsLeft };
+}
+
 /* ---------- time ---------- */
 
 const zoneOf = (tz) => tz || undefined;

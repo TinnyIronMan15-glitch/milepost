@@ -1,22 +1,28 @@
 import { html, useEffect, useState } from '../../vendor/preact-htm.js';
-import { countryAt, fetchRun } from '../api.js';
+import { countryAt, fetchRun, fetchWeather } from '../api.js';
+import { LINKS } from '../config.js';
 import { MapView } from '../mapview.js';
 import {
-  ON_TIME_LIMIT_MIN, calendarFile, calendarLink, dayKey, dayLabel, dayLabelYear, estimatePosition, formatDuration, fromStop, onTimeSummary, parseTrainLeg, positionCoord,
-  ridePoints, serviceKey, toStopOf, trainKind, trainName, trainStatus, tripFacts, withFullRun,
+  ON_TIME_LIMIT_MIN, calendarFile, calendarLink, clockAt, dayKey, dayLabel, dayLabelYear, estimatePosition, formatDuration, fromStop, onTimeSummary, parseTrainLeg, positionCoord,
+  ridePoints, serviceKey, skyText, toStopOf, trainKind, trainName, trainStatus, tripFacts, withFullRun,
 } from '../model.js';
 import { serviceInfo } from '../services.js';
 import { addTrip, findTrip, isWatched, removeTrip, runsFor, saveFailed, toggleWatch, tripById, updateTrip, useStore } from '../store.js';
 import { followLink, shareFile, shareTrain } from '../share.js';
+import { presetSearch } from './find.js';
 import { recordIfFinished } from '../track.js';
 import {
-  Clock, DataCredit, Icon, Loading, Notice, Status, StopTime, ViewHeader, distanceText, goBack, session, speedText, trainKey, useNow, usePrefs,
+  Clock, DataCredit, Icon, Loading, Notice, Status, StopTime, ViewHeader, distanceText, go, goBack, session, speedText, trainKey, useNow, usePrefs,
 } from '../ui.js';
 
 const POLL_MS = 60000;
 
 function locate(leg, fromId, toId) {
   const train = parseTrainLeg(leg);
+  const at = (id) => train.stops.findIndex((s) => id && (s.id === id || s.parent === id));
+  // Opened from a station board, only one end is known.
+  if (!toId && at(fromId) >= 0 && at(fromId) < train.stops.length - 1) return { ...train, board: at(fromId) };
+  if (!fromId && at(toId) > 0) return { ...train, alight: at(toId) };
   const board = train.stops.findIndex((s) => s.id === fromId || s.parent === fromId);
   const after = board >= 0 ? train.stops.slice(board + 1).findIndex((s) => s.id === toId || s.parent === toId) : -1;
   return board >= 0 && after >= 0 ? { ...train, board, alight: board + 1 + after } : train;
@@ -159,6 +165,34 @@ function OnTimeRecord({ train }) {
         <${Icon} name=${watching ? 'check' : 'watch'} size=${20}/>${watching ? 'Watching this train' : 'Watch this train'}
       </button>
     </section>`;
+}
+
+function Weather({ stop, units }) {
+  const [w, setW] = useState(null);
+  const fahrenheit = units === 'mi';
+  const hour = stop.arr.slice(0, 13); // a delay of a few minutes does not need a new forecast
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetchWeather({ lat: stop.lat, lon: stop.lon, iso: stop.arr, fahrenheit }, ctrl.signal).then((v) => { if (!ctrl.signal.aborted) setW(v); });
+    return () => ctrl.abort();
+  }, [stop.id, hour, fahrenheit]);
+  if (!w) return null;
+  return html`
+    <div class="weather">
+      <b>${w.degrees}°${fahrenheit ? 'F' : 'C'}</b>
+      <span>${stop.name} when you arrive: ${skyText(w.code)}${w.wet >= 10 ? `, ${w.wet}% chance of rain or snow` : ''}.
+        <small>Forecast from <a href=${LINKS.weather} target="_blank" rel="noopener">Open-Meteo</a></small></span>
+    </div>`;
+}
+
+const asPlace = (s) => ({ id: s.id, name: s.name, lat: s.lat, lon: s.lon, tz: s.tz, country: '', area: '' });
+
+// Fills in Find with the way back. A trip still ahead starts looking the day you arrive.
+function findReturn(from, to) {
+  const ahead = +new Date(to.arr) > Date.now();
+  const day = { when: 'pick', date: dayKey(to.arr, to.tz), time: clockAt(to.arr, to.tz) };
+  presetSearch({ from: asPlace(to), to: asPlace(from), ...(ahead ? day : { when: 'now' }) });
+  go('/');
 }
 
 const TICKET_FIELDS = [
@@ -319,6 +353,8 @@ export function TrainView({ q }) {
           <${StationBlock} stop=${to} kind="arr" align="end"/>
         </div>
 
+        ${status.phase === 'after' ? null : html`<${Weather} stop=${to} units=${prefs.units}/>`}
+
         ${train.alerts.length ? html`
           <section class="alerts" aria-label="Service alerts">
             ${train.alerts.slice(0, 4).map((a) => html`
@@ -336,6 +372,7 @@ export function TrainView({ q }) {
           ${trip
             ? html`<button class="primary is-done" onClick=${() => goBack('/mine')}><${Icon} name="check" size=${20}/>In My Trains</button>`
             : html`<button class="primary" onClick=${add}><${Icon} name="plus" size=${20}/>Add to My Trains</button>`}
+          ${from.id && to.id ? html`<button class="outbtn" onClick=${() => findReturn(from, to)}><${Icon} name="swap" size=${20}/>Find the way back</button>` : null}
           ${saveFailed() ? html`<p class="formnote">Your phone would not save this. Free up some storage and try again.</p>` : null}
         </div>
 

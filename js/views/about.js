@@ -89,6 +89,7 @@ export function AboutView() {
           Timetables and live times come from <${External} href=${LINKS.dataService}>Transitous<//>, a free community service, and the
           <${External} href=${LINKS.dataSources}> operators and data sources it lists<//>.
           Maps use <${External} href=${LINKS.mapTiles}>OpenFreeMap<//> and <${External} href=${LINKS.osm}>OpenStreetMap contributors<//>.
+          Weather comes from <${External} href=${LINKS.weather}>Open-Meteo<//>, under CC BY 4.0.
           Transitous runs on donations: <${External} href=${LINKS.donate}>support it here<//>.
         </p>
         ${APP.sourceUrl ? html`<p class="block-text">Milepost is open source. <${External} href=${APP.sourceUrl}>Read the code or get in touch<//>.</p>` : null}
