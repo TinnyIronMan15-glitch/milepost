@@ -492,3 +492,8 @@ textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--rule); borde
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+@media (max-width: 360px) {
+  .tabbar .segmented button { padding: 0 4px; font-size: 14.5px; }
+  .tabbar .segmented small { margin-left: 4px; font-size: 13px; }
+}
