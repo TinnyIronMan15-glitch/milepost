@@ -10,6 +10,7 @@ Open the app in Safari on an iPhone, tap Share, then Add to Home Screen.
 - See the operator, train, platform and live delay where the operator publishes it
 - Follow a train along a strip map of its line, with distances and an estimated position
 - Build an on-time record for the trains you watch
+- Add trains you have already taken by city and date, then pick yours from that day's trains
 - Keep a Passport of the distance, operators, stations and countries you have ridden
 
 Your trains and Passport stay on your phone. There are no accounts and no server.
@@ -18,6 +19,7 @@ Your trains and Passport stay on your phone. There are no accounts and no server
 
 - Live data exists only where an operator publishes it. Everywhere else the app shows timetable times.
 - Train positions are estimated from times, not GPS.
+- Timetables reach back about a month. For older trips the app offers a similar day's trains and says so.
 - There are no alerts while the app is closed.
 - There are no ticket prices or booking.
 

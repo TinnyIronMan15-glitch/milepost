@@ -1,11 +1,11 @@
 // Keeps the app itself available without a connection. Train data is never cached here:
 // a stale time is worse than no time, so saved trains show their last known times inside the app.
-const VERSION = 'milepost-1.0.5';
+const VERSION = 'milepost-1.1.0';
 
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/api.js', 'js/config.js', 'js/mapview.js', 'js/model.js', 'js/services.js', 'js/store.js', 'js/track.js', 'js/ui.js',
-  'js/views/about.js', 'js/views/find.js', 'js/views/mine.js', 'js/views/passport.js', 'js/views/results.js', 'js/views/train.js',
+  'js/views/about.js', 'js/views/find.js', 'js/views/mine.js', 'js/views/passport.js', 'js/views/pastride.js', 'js/views/results.js', 'js/views/train.js',
   'vendor/preact-htm.js', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css',
   'fonts/big-shoulders-display-latin-wght-normal.woff2', 'fonts/big-shoulders-display-latin-ext-wght-normal.woff2',
   'fonts/barlow-latin-400-normal.woff2', 'fonts/barlow-latin-500-normal.woff2', 'fonts/barlow-latin-600-normal.woff2',

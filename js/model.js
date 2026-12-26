@@ -373,6 +373,19 @@ export function dayLabel(iso, tz) {
   return new Intl.DateTimeFormat(undefined, { timeZone: zoneOf(tz), weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(iso));
 }
 
+export function dayLabelYear(iso, tz) {
+  if (!iso) return '';
+  return new Intl.DateTimeFormat(undefined, { timeZone: zoneOf(tz), weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+}
+
+// "2026-11-06" plus 3 is "2026-11-09". Plain calendar days, no time zone involved.
+export function addDays(date, days) {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+
 function offsetMinutes(utcMs, tz) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -417,7 +430,10 @@ export function trainStatus(t, now = Date.now()) {
   }
   if (!t.realTime) {
     const label = phase === 'before' ? 'Scheduled' : phase === 'enroute' ? 'Under way by timetable' : 'Finished by timetable';
-    const sub = phase === 'after' ? 'No live data from this operator' : countdown;
+    const sub = phase !== 'after' ? countdown
+      : t.timesFrom === 'similar' ? "Times from a similar day's timetable"
+      : t.timesFrom === 'you' || !t.tripId ? 'Times you entered'
+      : 'No live data from this operator';
     return { code: 'scheduled', lamp: 'none', label, sub, phase, delay: 0, live: false };
   }
   if (delay >= LATE_LABEL_MIN) {
@@ -461,6 +477,87 @@ export function ridePoints(t) {
   const a = nearestIndex(t.points, [from.lat, from.lon]);
   const b = nearestIndex(t.points, [to.lat, to.lon]);
   return a < b ? t.points.slice(a, b + 1) : t.points;
+}
+
+/* ---------- trains already taken ---------- */
+
+export function journeyOf(trains) {
+  const first = trains[0], last = trains[trains.length - 1];
+  return {
+    id: trains.map((t) => `${t.tripId}|${fromStop(t).id}|${fromStop(t).schedDep}`).join('+'),
+    trains,
+    start: fromStop(first).dep,
+    end: toStop2(last).arr,
+    minutes: minutesBetween(fromStop(first).dep, toStop2(last).arr),
+    changes: trains.length - 1,
+    operators: [...new Set(trains.map((t) => t.operator).filter(Boolean))],
+  };
+}
+
+const LOCAL_HOP_KM = 40;
+
+// A search from a whole city can start with a short local hop to the main station.
+// The person asked about the train between cities, so the hop is left off.
+function trimLocalHops(trains, cityFrom, cityTo) {
+  const legKm = (t) => tripFacts(t).km;
+  const main = Math.max(...trains.map(legKm));
+  const isHop = (t) => legKm(t) < LOCAL_HOP_KM && legKm(t) * 3 < main;
+  let out = trains;
+  while (cityFrom && out.length > 1 && isHop(out[0])) out = out.slice(1);
+  while (cityTo && out.length > 1 && isHop(out[out.length - 1])) out = out.slice(0, -1);
+  return out;
+}
+
+// The finished journeys that left on one date, each listed once.
+export function journeysOnDay(itineraries, { date, cityFrom = false, cityTo = false, before = Infinity }) {
+  const kept = new Map();
+  for (const it of itineraries) {
+    const j = journeyOf(trimLocalHops(it.trains, cityFrom, cityTo));
+    const from = fromStop(j.trains[0]);
+    if (dayKey(from.schedDep, from.tz) !== date || +new Date(j.end) > before) continue;
+    const key = j.trains.map((t) => t.tripId).join('+');
+    const other = kept.get(key);
+    if (!other || j.minutes > other.minutes) kept.set(key, j); // same train from two stations in one city: keep the longer ride
+  }
+  return [...kept.values()].sort((a, b) => new Date(a.start) - new Date(b.start));
+}
+
+// Timetables a month or more back are gone, so older trips borrow the nearest coming day with the
+// same weekday. The days around Christmas and New Year are skipped because trains run differently.
+export function similarDay(date, today) {
+  let day = addDays(today, 3);
+  const weekday = (d) => new Date(`${d}T00:00:00Z`).getUTCDay();
+  const isHoliday = (d) => d.slice(5) >= '12-20' || d.slice(5) <= '01-06';
+  while (weekday(day) !== weekday(date) || isHoliday(day)) day = addDays(day, 1);
+  return day;
+}
+
+const STOP_TIMES = ['schedArr', 'arr', 'schedDep', 'dep'];
+const mapTimes = (t, fn) => ({
+  ...t,
+  stops: t.stops.map((s) => ({ ...s, ...Object.fromEntries(STOP_TIMES.map((k) => [k, s[k] ? fn(s[k], s.tz) : ''])) })),
+});
+
+// The same train on another date, at the same station times. It loses its trip id, because that
+// id belongs to the day it was borrowed from.
+export function moveTrain(train, fromDate, toDate) {
+  const days = daysBetween(fromDate, toDate);
+  const moved = mapTimes(train, (iso, tz) => stationTimeToUtc(addDays(dayKey(iso, tz), days), clockAt(iso, tz), tz));
+  return { ...moved, tripId: '', realTime: false, cancelled: false, alerts: [], timesFrom: 'similar' };
+}
+
+// Corrects the departure and arrival times. Stops in between keep their share of the ride.
+export function retimeTrain(train, departs, arrives) {
+  const from = fromStop(train), to = toStop2(train);
+  if (clockAt(from.schedDep, from.tz) === departs && clockAt(to.schedArr, to.tz) === arrives) return train;
+  const a0 = +new Date(from.schedDep), b0 = +new Date(to.schedArr);
+  const a1 = +new Date(stationTimeToUtc(dayKey(from.schedDep, from.tz), departs, from.tz));
+  let b1 = +new Date(stationTimeToUtc(dayKey(to.schedArr, to.tz), arrives, to.tz));
+  while (b1 <= a1) b1 += 86400000;
+  while (b1 - a1 > 86400000 && b0 - a0 <= 86400000) b1 -= 86400000;
+  const scale = (b1 - a1) / Math.max(1, b0 - a0);
+  const out = mapTimes(train, (iso) => new Date(Math.round((a1 + (+new Date(iso) - a0) * scale) / 60000) * 60000).toISOString());
+  return { ...out, realTime: false, timesFrom: 'you' };
 }
 
 /* ---------- stats ---------- */
@@ -526,6 +623,13 @@ export function passportStats(trips, year = null, now = Date.now()) {
   const months = Array(12).fill(0);
   let km = 0, minutes = 0, night = 0, liveRides = 0, onTime = 0, lateMinutes = 0;
   let anyApprox = false, longest = null, fastest = null;
+  let longestTime = null, shortest = null, worstDelay = null, earliest = null, latest = null;
+  let northernmost = null, southernmost = null;
+  let stopsPassed = 0, international = 0, scheduled = 0;
+  const kinds = new Map(), routes = new Map(), days = new Map(), countryRides = new Map(), yearKm = new Map();
+  const weekdays = Array(7).fill(0); // Monday first
+  const dayparts = Array(4).fill(0); // night, morning, afternoon, evening
+  const add = (map, key, by = 1) => map.set(key, (map.get(key) || 0) + by);
 
   for (const trip of rides) {
     const t = trip.train;
@@ -545,7 +649,31 @@ export function passportStats(trips, year = null, now = Date.now()) {
     if (month >= 0) months[month] += facts.km;
     if (!longest || facts.km > longest.km) longest = { km: facts.km, trip };
     if (facts.km >= 20 && (!fastest || facts.kmh > fastest.kmh)) fastest = { kmh: facts.kmh, trip };
+
+    const day = dayKey(from.schedDep, from.tz);
+    const clock = clockAt(from.schedDep, from.tz);
+    scheduled += Math.max(0, facts.minutes);
+    stopsPassed += facts.stopsBetween;
+    add(kinds, trainKind(t));
+    add(routes, [from.name, to.name].sort((a, b) => a.localeCompare(b)).join(' and '));
+    add(days, day);
+    add(yearKm, day.slice(0, 4), facts.km);
+    weekdays[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7] += 1;
+    dayparts[Math.floor(+clock.slice(0, 2) / 6)] += 1;
+    const ends = [...new Set([trip.countries?.from, trip.countries?.to].filter(Boolean).map((c) => c.toUpperCase()))];
+    ends.forEach((c) => add(countryRides, c));
+    if (ends.length > 1) international += 1;
+    if (!shortest || facts.km < shortest.km) shortest = { km: facts.km, trip };
+    if (!longestTime || facts.minutes > longestTime.minutes) longestTime = { minutes: facts.minutes, trip };
+    if (!earliest || clock < earliest.clock) earliest = { clock, trip };
+    if (!latest || clock > latest.clock) latest = { clock, trip };
+    for (const s of [from, to]) {
+      if (!northernmost || s.lat > northernmost.lat) northernmost = s;
+      if (!southernmost || s.lat < southernmost.lat) southernmost = s;
+    }
     if (t.realTime) {
+      const lateBy = delayMinutes(to.schedArr, to.arr);
+      if (lateBy >= LATE_LABEL_MIN && (!worstDelay || lateBy > worstDelay.minutes)) worstDelay = { minutes: lateBy, trip };
       liveRides += 1;
       const d = delayMinutes(to.schedArr, to.arr);
       if (d <= ON_TIME_LIMIT_MIN) onTime += 1;
@@ -562,7 +690,29 @@ export function passportStats(trips, year = null, now = Date.now()) {
     countryCount: countries.size,
     liveRides, onTime, lateMinutes,
     onTimePercent: liveRides ? Math.round((onTime / liveRides) * 100) : null,
+    averageKm: rides.length ? km / rides.length : 0,
+    averageMinutes: rides.length ? scheduled / rides.length : 0,
+    averageKmh: scheduled ? km / (scheduled / 60) : 0,
+    averageDelay: liveRides ? lateMinutes / liveRides : 0,
+    dayCount: days.size,
+    busiestDay: byCount(days)[0] || null,
+    stopsPassed, international,
+    routeCount: routes.size,
+    kinds: byCount(kinds), topRoutes: byCount(routes).slice(0, 5), topOperators: byCount(operators).slice(0, 5),
+    topStations: [...stations.values()].sort((a, b) => b.count - a.count).slice(0, 5).map((x) => [x.name, x.count]),
+    countries: byCount(countryRides),
+    years: [...yearKm.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+    weekdays, dayparts, shortest, longestTime, earliest, latest, northernmost, southernmost, worstDelay,
+    earthLaps: km / 40075,
   };
+}
+
+// Totals for a handful of saved trains, finished or not.
+export function sumTrips(trips) {
+  return trips.reduce((n, { train }) => {
+    const f = tripFacts(train);
+    return { rides: n.rides + 1, km: n.km + f.km, minutes: n.minutes + Math.max(0, f.minutes) };
+  }, { rides: 0, km: 0, minutes: 0 });
 }
 
 // Distances to measure a lifetime of riding against. Unnamed ones are round numbers.

@@ -1,5 +1,7 @@
 import { API_BASE, DAILY_SEARCH_LIMIT } from './config.js';
-import { RAIL_MODES, cleanStation, haversineKm, parseItinerary, parseTrainLeg, tripLeg } from './model.js';
+import {
+  RAIL_MODES, cleanStation, dayKey, haversineKm, journeysOnDay, moveTrain, parseItinerary, parseTrainLeg, similarDay, stationTimeToUtc, tripLeg, withFullRun,
+} from './model.js';
 
 const MODES = RAIL_MODES.join(',');
 const LANGUAGE = 'en';
@@ -16,10 +18,12 @@ const MESSAGES = {
   busy: 'The train data service is busy. Wait a minute and try again.',
   server: 'The train data service had a problem. Try again in a few minutes.',
   limit: `You have reached today's limit of ${DAILY_SEARCH_LIMIT} searches. It resets tomorrow.`,
+  window: 'Timetables for that date are not available. To add a train you have already taken, open Passport and tap Add a past train.',
   missing: 'This train is no longer in the timetable data.',
 };
 
 const memory = new Map();
+let timetableStart = ''; // first date the service still holds, once it has told us
 
 function fromCache(key) {
   const hit = memory.get(key);
@@ -50,6 +54,11 @@ async function get(path, params, { signal, ttl = 0 } = {}) {
   }
   if (res.status === 429) throw new ApiError('busy', MESSAGES.busy);
   if (res.status === 404) throw new ApiError('missing', MESSAGES.missing);
+  if (res.status === 400) {
+    // The service names the dates it holds: "outside of loaded timetable window [2026-11-24 00:00, ...".
+    const start = (await res.text()).match(/timetable window \[(\d{4}-\d{2}-\d{2})/)?.[1];
+    if (start) { timetableStart = start; throw new ApiError('window', MESSAGES.window); }
+  }
   if (!res.ok) throw new ApiError('server', MESSAGES.server);
   const data = await res.json();
   if (ttl) toCache(url, data, ttl);
@@ -86,6 +95,24 @@ export async function searchStations(text, signal) {
     area: (m.areas || []).find((a) => a.default)?.name || m.areas?.[0]?.name || '',
   }));
   return uniqueStations(stations);
+}
+
+const REGION_LEVEL = 4;
+
+// Cities and towns, for people who remember where they went but not which station.
+// Their id is a coordinate, which the journey search accepts in place of a station.
+export async function searchCities(text, signal) {
+  const matches = await get('/v1/geocode', { text, type: 'PLACE', numResults: 8, language: LANGUAGE }, { signal, ttl: 3600 });
+  return matches.filter((m) => /^(place|city|town|village)/.test(m.category || '')).slice(0, 3).map((m) => ({
+    id: `${m.lat},${m.lon}`,
+    name: m.name,
+    lat: m.lat,
+    lon: m.lon,
+    tz: m.tz || '',
+    country: m.country || '',
+    area: (m.areas || []).find((a) => a.adminLevel === REGION_LEVEL)?.name || '',
+    city: true,
+  }));
 }
 
 const plainName = (s) => s.normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
@@ -125,6 +152,64 @@ export async function planJourneys({ from, to, time, cursor }, signal) {
   };
   toCache(key, result, 120);
   return result;
+}
+
+// How far a station may be from the middle of a city, as 45 minutes by bike. Walking misses
+// stations on the edge of town, such as Kingston, Ontario.
+const CITY_REACH = 2700;
+
+async function searchDay(from, to, date, signal) {
+  const params = {
+    fromPlace: from.id,
+    toPlace: to.id,
+    // Starts early enough to reach a train that leaves just after midnight.
+    time: new Date(+new Date(stationTimeToUtc(date, '00:00', from.tz)) - (from.city ? CITY_REACH * 1000 : 0)).toISOString(),
+    searchWindow: 86400 + (from.city ? CITY_REACH : 0),
+    transitModes: MODES,
+    numItineraries: 5,
+    language: LANGUAGE,
+    detailedTransfers: false,
+    detailedLegs: false, // no route lines: a busy day is 10 times smaller without them
+    ...(from.city ? { preTransitModes: 'BIKE', maxPreTransitTime: CITY_REACH } : {}),
+    ...(to.city ? { postTransitModes: 'BIKE', maxPostTransitTime: CITY_REACH } : {}),
+  };
+  const key = `day|${JSON.stringify(params)}`;
+  const cached = fromCache(key);
+  if (cached) return cached;
+  countSearch();
+  const data = await get('/v6/plan', params, { signal });
+  const itineraries = (data.itineraries || []).map(parseItinerary).filter(Boolean);
+  toCache(key, itineraries, 900);
+  return itineraries;
+}
+
+// Every train between two places on a past date. When that date's timetable is gone, or the
+// operator has already withdrawn it, returns the trains of a similar day moved onto the date.
+export async function trainsOnDate({ from, to, date }, signal) {
+  const place = { cityFrom: !!from.city, cityTo: !!to.city };
+  if (!timetableStart || date >= timetableStart) {
+    try {
+      const found = journeysOnDay(await searchDay(from, to, date, signal), { ...place, date, before: Date.now() });
+      if (found.length) return { similar: '', journeys: found };
+    } catch (err) {
+      if (err.kind !== 'window') throw err;
+    }
+  }
+  const today = dayKey(new Date().toISOString(), from.tz);
+  if (date === today) return { similar: '', journeys: [] };
+  const similar = similarDay(date, today);
+  const journeys = journeysOnDay(await searchDay(from, to, similar, signal), { ...place, date: similar });
+  return { similar, journeys };
+}
+
+// The full record of a train picked from trainsOnDate: route line, every stop, and the right date.
+export async function completePastTrain(train, { similar, date }, signal) {
+  let full = train;
+  try {
+    const leg = await fetchRun(train.tripId, signal);
+    if (leg) full = withFullRun(train, leg);
+  } catch { /* the train still counts, with its distance measured stop to stop */ }
+  return similar ? moveTrain(full, similar, date) : full;
 }
 
 // One train's full run with its latest times. Far lighter on the service than a journey search.

@@ -1,5 +1,5 @@
 import { html, useEffect, useRef, useState } from '../../vendor/preact-htm.js';
-import { searchStations } from '../api.js';
+import { searchCities, searchStations } from '../api.js';
 import { dayKey, clockAt, flag, stationTimeToUtc } from '../model.js';
 import { rememberStation, setPrefs, useStore } from '../store.js';
 import { DataCredit, Icon, go, hrefFor } from '../ui.js';
@@ -16,7 +16,8 @@ const SUGGESTED = [
   { from: { q: 'New York Penn', cc: 'US', label: 'New York' }, to: { q: 'Washington Union', cc: 'US', label: 'Washington' }, note: 'United States' },
 ];
 
-function StationPicker({ title, onPick, onClose }) {
+// With cities on, whole cities are offered above their stations.
+function StationPicker({ title, onPick, onClose, cities = false }) {
   const store = useStore();
   const [text, setText] = useState('');
   const [state, setState] = useState({ status: 'idle', items: [] });
@@ -31,7 +32,11 @@ function StationPicker({ title, onPick, onClose }) {
     const timer = setTimeout(async () => {
       setState((s) => ({ ...s, status: 'loading' }));
       try {
-        const items = await searchStations(q, ctrl.signal);
+        const [towns, stations] = await Promise.all([
+          cities ? searchCities(q, ctrl.signal).catch((err) => { if (err.name === 'AbortError') throw err; return []; }) : [],
+          searchStations(q, ctrl.signal),
+        ]);
+        const items = [...towns, ...stations];
         setState({ status: items.length ? 'done' : 'none', items });
       } catch (err) {
         if (err.name !== 'AbortError') setState({ status: 'error', items: [], message: err.message });
@@ -40,8 +45,9 @@ function StationPicker({ title, onPick, onClose }) {
     return () => { clearTimeout(timer); ctrl.abort(); };
   }, [text]);
 
-  const showRecents = text.trim().length < 2 && store.recents.length > 0;
-  const rows = showRecents ? store.recents : state.items;
+  const recents = store.recents.filter((r) => cities || !r.city);
+  const showRecents = text.trim().length < 2 && recents.length > 0;
+  const rows = showRecents ? recents : state.items;
 
   return html`
     <div class="picker" role="dialog" aria-modal="true" aria-label=${title}>
@@ -55,16 +61,16 @@ function StationPicker({ title, onPick, onClose }) {
         <button class="textbtn" onClick=${onClose}>Cancel</button>
       </div>
       <div class="picker-body">
-        ${showRecents ? html`<h2 class="minor">Recent stations</h2>` : null}
+        ${showRecents ? html`<h2 class="minor">${cities ? 'Recent places' : 'Recent stations'}</h2>` : null}
         ${state.status === 'none' ? html`<p class="hint">No train stations match "${text.trim()}". Try the city name or the local spelling.</p>` : null}
         ${state.status === 'error' ? html`<p class="hint">${state.message}</p>` : null}
-        ${state.status === 'idle' && !showRecents ? html`<p class="hint">Type at least two letters. Stations are listed under their local names, so Wien works better than Vienna in some countries.</p>` : null}
+        ${state.status === 'idle' && !showRecents ? html`<p class="hint">${cities ? 'Type a city, or a station if you remember it.' : 'Type at least two letters. Stations are listed under their local names, so Wien works better than Vienna in some countries.'}</p>` : null}
         <ul class="stationlist">
           ${rows.map((s) => html`
             <li key=${s.id}>
               <button onClick=${() => onPick(s)}>
                 <span class="station-flag" aria-hidden="true">${flag(s.country) || ''}</span>
-                <span class="station-text"><b>${s.name}</b>${s.area ? html`<small>${s.area}</small>` : null}</span>
+                <span class="station-text"><b>${s.name}</b>${s.city ? html`<small>${s.area && s.area !== s.name ? `Any station in this city, ${s.area}` : 'Any station in this city'}</small>` : s.area ? html`<small>${s.area}</small>` : null}</span>
               </button>
             </li>`)}
         </ul>

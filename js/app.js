@@ -5,13 +5,14 @@ import { AboutView } from './views/about.js';
 import { FindView } from './views/find.js';
 import { MineView } from './views/mine.js';
 import { AddRideView, PassportView } from './views/passport.js';
+import { PastRideView, PastTrainsView } from './views/pastride.js';
 import { JourneyView, ResultsView } from './views/results.js';
 import { TrainView } from './views/train.js';
 
 const TABS = [
   { path: '/', label: 'Find', icon: 'find', owns: ['/', '/results', '/journey', '/about'] },
   { path: '/mine', label: 'My Trains', icon: 'train', owns: ['/mine'] },
-  { path: '/passport', label: 'Passport', icon: 'passport', owns: ['/passport', '/passport/add'] },
+  { path: '/passport', label: 'Passport', icon: 'passport', owns: ['/passport', '/passport/add', '/passport/trains', '/passport/manual'] },
 ];
 
 // A train page belongs to the tab it was opened from.
@@ -28,7 +29,9 @@ function View({ route }) {
     case '/train': return html`<${TrainView} key=${`${q.trip}${q.from}${q.saved}`} q=${q}/>`;
     case '/mine': return html`<${MineView}/>`;
     case '/passport': return html`<${PassportView}/>`;
-    case '/passport/add': return html`<${AddRideView}/>`;
+    case '/passport/add': return html`<${PastRideView}/>`;
+    case '/passport/trains': return html`<${PastTrainsView}/>`;
+    case '/passport/manual': return html`<${AddRideView}/>`;
     case '/about': return html`<${AboutView}/>`;
     default: return html`<${FindView}/>`;
   }

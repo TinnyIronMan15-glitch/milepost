@@ -4,7 +4,7 @@ import {
   decodePolyline, haversineKm, simplifyLine, stopDistances, parseItinerary, parseTrainLeg, trainStatus, withFullRun,
   fromStop, toStopOf, estimatePosition, positionCoord, formatDuration, stationTimeToUtc, tripFacts, onTimeSummary,
   passportStats, serviceKey, trainName, trainLabel, trainKind, transferRating, clockAt, timeParts, nextMilepost, manualTrain, flag, ridePoints,
-  cleanStation, operatorName,
+  cleanStation, operatorName, journeysOnDay, similarDay, moveTrain, retimeTrain, sumTrips,
 } from '../js/model.js';
 import { serviceInfo } from '../js/services.js';
 
@@ -306,4 +306,61 @@ test('service facts', () => {
   assert.equal(serviceInfo({ display: 'Lexington Ave Line', operator: 'Metro' }), null);
   assert.equal(serviceInfo({ display: 'RE 5', operator: 'Local Rail' }), null);
   assert.equal(serviceInfo({ display: 'SICE 9', operator: 'x' }), null);
+});
+
+/* Trains already taken */
+
+const itin = (...legs) => parseItinerary({ legs });
+const hop = (over) => leg({ tripId: 'hop', tripShortName: '9', startTime: '2026-11-06T18:40:00Z', scheduledStartTime: '2026-11-06T18:40:00Z', endTime: '2026-11-06T18:55:00Z', scheduledEndTime: '2026-11-06T18:55:00Z',
+  from: place('Suburb', 44.30, -76.4), to: place('Kingston', 44.25, -76.5), intermediateStops: [], legGeometry: { points: '', precision: 6 }, ...over });
+
+test('a day of trains lists each once, without the local hop to the station', () => {
+  const list = journeysOnDay([itin(leg()), itin(hop(), leg())], { date: '2026-11-06', cityFrom: true });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].trains.length, 1);
+  assert.equal(journeysOnDay([itin(hop(), leg())], { date: '2026-11-06' })[0].trains.length, 2); // a chosen station keeps its first train
+  assert.equal(journeysOnDay([itin(leg())], { date: '2026-11-07' }).length, 0);
+  assert.equal(journeysOnDay([itin(leg())], { date: '2026-11-06', before: Date.parse('2026-11-06T20:00:00Z') }).length, 0);
+});
+
+test('a similar day has the same weekday and avoids the holidays', () => {
+  const d = similarDay('2025-07-04', '2026-12-25'); // a Friday
+  assert.equal(d, '2027-01-08');
+  assert.equal(similarDay('2026-05-05', '2026-06-01'), '2026-06-09'); // Tuesday, at least three days on
+});
+
+test('moving a train keeps station times across a clock change', () => {
+  const t = moveTrain(parseTrainLeg(leg()), '2026-11-06', '2025-07-04');
+  assert.equal(clockAt(fromStop(t).schedDep, 'America/Toronto'), '14:30');
+  assert.equal(fromStop(t).schedDep, '2025-07-04T18:30:00.000Z');
+  assert.equal(t.tripId, '');
+  assert.equal(t.realTime, false);
+  assert.equal(trainStatus(t).sub, "Times from a similar day's timetable");
+});
+
+test('correcting times moves both ends and rolls past midnight', () => {
+  const t = moveTrain(parseTrainLeg(leg()), '2026-11-06', '2025-07-04');
+  const day = retimeTrain(t, '15:00', '18:00');
+  assert.equal(tripFacts(day).minutes, 180);
+  assert.ok(day.stops[1].schedArr > day.stops[0].schedDep && day.stops[1].schedArr < day.stops[2].schedArr);
+  assert.equal(tripFacts(retimeTrain(t, '23:00', '01:30')).minutes, 150);
+  assert.equal(retimeTrain(t, '14:30', '17:00'), t);
+});
+
+test('the wider passport stats add up', () => {
+  const now = Date.parse('2027-01-01T00:00:00Z');
+  const a = { id: 'a', countries: { from: 'CA', to: 'US' }, train: parseTrainLeg(leg()) };
+  const b = { id: 'b', countries: { from: 'CA', to: 'CA' }, train: moveTrain(parseTrainLeg(leg()), '2026-11-06', '2025-07-04') };
+  const s = passportStats([a, b], null, now);
+  assert.equal(s.routeCount, 1);
+  assert.equal(s.dayCount, 2);
+  assert.equal(s.international, 1);
+  assert.deepEqual(s.countries, [['CA', 2], ['US', 1]]);
+  assert.equal(s.weekdays[4], 2);
+  assert.equal(s.dayparts.reduce((n, x) => n + x, 0), 2);
+  assert.equal(s.years.length, 2);
+  assert.ok(Math.abs(s.averageKm * 2 - s.km) < 1e-6);
+  assert.equal(s.worstDelay.minutes, 10);
+  assert.equal(s.stopsPassed, 2);
+  assert.equal(sumTrips([a, b]).rides, 2);
 });

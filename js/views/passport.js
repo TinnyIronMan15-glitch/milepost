@@ -1,12 +1,14 @@
 import { html, useMemo, useState } from '../../vendor/preact-htm.js';
 import { MapView } from '../mapview.js';
 import {
-  dayLabel, formatDuration, fromStop, kmToMiles, manualTrain, nextMilepost, passportStats, ridePoints, rideYears, stationTimeToUtc, toStopOf, trainName,
+  ON_TIME_LIMIT_MIN, dayLabelYear, flag, formatDuration, fromStop, kmToMiles, manualTrain, nextMilepost, passportStats, ridePoints, rideYears, stationTimeToUtc,
+  timeParts, toStopOf, trainName,
 } from '../model.js';
 import { addTrip, rememberStation, useStore } from '../store.js';
 import { countryAt } from '../api.js';
 import { Icon, Notice, ViewHeader, distanceText, go, hrefFor, plural, speedText } from '../ui.js';
 import { StationPicker } from './find.js';
+import { past } from './pastride.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -46,6 +48,159 @@ function LifetimeLine({ km, units }) {
     </div>`;
 }
 
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAYPARTS = ['Night, before 6:00', 'Morning, 6:00 to 12:00', 'Afternoon, 12:00 to 18:00', 'Evening, after 18:00'];
+
+function countryName(code) {
+  try { return new Intl.DisplayNames(undefined, { type: 'region' }).of(code) || code; } catch { return code; }
+}
+
+// Labelled bars, longest first or in their natural order. The number is always written out.
+const Bars = ({ rows, text = (n) => n }) => {
+  const top = Math.max(1, ...rows.map(([, n]) => n));
+  return html`
+    <ul class="bars">
+      ${rows.map(([label, n]) => html`
+        <li key=${label}><span class="bars-label">${label}</span><b>${text(n)}</b><span class="bars-track" aria-hidden="true"><i style=${{ width: `${(n / top) * 100}%` }}></i></span></li>`)}
+    </ul>`;
+};
+
+const DayColumns = ({ counts }) => {
+  const top = Math.max(1, ...counts);
+  return html`
+    <ul class="daycols" aria-label="Rides by day of the week">
+      ${WEEKDAYS.map((d, i) => html`<li key=${d}><span>${counts[i] ? html`<b>${counts[i]}</b><i style=${{ height: `${(counts[i] / top) * 70}px` }}></i>` : null}</span><small>${d}</small></li>`)}
+    </ul>`;
+};
+
+const Fact = ({ label, children }) => html`<div><dt>${label}</dt><dd>${children}</dd></div>`;
+
+// One line of the records list, linking to the ride that set it.
+const RecordRow = ({ label, value, trip }) => html`
+  <li><a href=${rideLink(trip)}>
+    <span>${label}</span><b>${value}</b>
+    <small>${fromStop(trip.train).name} to ${toStopOf(trip.train).name}, ${dayLabelYear(fromStop(trip.train).schedDep, fromStop(trip.train).tz)}</small>
+  </a></li>`;
+
+const rideLink = (trip) => hrefFor('/train', { trip: trip.train.tripId, from: fromStop(trip.train).id, to: toStopOf(trip.train).id, saved: trip.id });
+
+const FIRST_RIDES = 10;
+
+function Stats({ s, units, year, years, hour12 }) {
+  const [top, setTop] = useState('routes');
+  const [allRides, setAllRides] = useState(false);
+  const rides = [...s.rides].reverse();
+  const lists = { routes: s.topRoutes, stations: s.topStations, operators: s.topOperators };
+  const clock = (r) => { const p = timeParts(fromStop(r.trip.train).schedDep, fromStop(r.trip.train).tz, hour12); return p.clock + p.suffix; };
+  const several = s.rides.length > 1;
+  return html`
+    <dl class="facts passfacts">
+      <${Fact} label="Time on board">${formatDuration(s.minutes)}<//>
+      <${Fact} label="Days travelled">${s.dayCount}<//>
+      <${Fact} label="Stations used">${s.stationCount}<//>
+      <${Fact} label="Stops passed">${s.stopsPassed}<//>
+      <${Fact} label="Operators">${s.operatorCount}<//>
+      <${Fact} label="Different routes">${s.routeCount}<//>
+      ${s.international ? html`<${Fact} label="Border crossings">${s.international}<//>` : null}
+      ${s.night ? html`<${Fact} label="Night trains">${s.night}<//>` : null}
+      <${Fact} label="Around the Earth">${s.earthLaps < 0.995 ? `${s.earthLaps < 0.01 ? '<1' : Math.round(s.earthLaps * 100)}%` : `${s.earthLaps.toFixed(1)} times`}<//>
+    </dl>
+
+    ${s.countries.length ? html`
+      <section class="block">
+        <h2>${plural(s.countries.length, 'country', 'countries')}</h2>
+        <ul class="countries">
+          ${s.countries.map(([code, n]) => html`<li key=${code}><span aria-hidden="true">${flag(code)}</span><b>${countryName(code)}</b><small>${plural(n, 'ride')}</small></li>`)}
+        </ul>
+      </section>` : null}
+
+    <section class="block">
+      <h2>Your average ride</h2>
+      <dl class="facts is-three">
+        <${Fact} label="Distance">${distanceText(s.averageKm, units)}<//>
+        <${Fact} label="Time">${formatDuration(s.averageMinutes)}<//>
+        <${Fact} label="Speed">${speedText(s.averageKmh, units)}<//>
+      </dl>
+    </section>
+
+    ${s.liveRides ? html`
+      <section class="block">
+        <h2>Punctuality</h2>
+        <dl class="facts is-three">
+          <${Fact} label="On time">${s.onTimePercent}%<//>
+          <${Fact} label="Lost to delays">${formatDuration(s.lateMinutes)}<//>
+          <${Fact} label="Average delay">${formatDuration(s.averageDelay)}<//>
+        </dl>
+        <p class="block-note">From the ${plural(s.liveRides, 'ride')} with live times. On time means within ${ON_TIME_LIMIT_MIN} minutes.</p>
+      </section>` : null}
+
+    <section class="block">
+      <h2>Distance by month</h2>
+      <${MonthBars} key=${year || 'all'} months=${s.months} units=${units}/>
+      ${!year && years.length > 1 ? html`<p class="block-note">All years combined.</p>` : null}
+    </section>
+
+    ${!year && s.years.length > 1 ? html`
+      <section class="block"><h2>Distance by year</h2><${Bars} rows=${s.years} text=${(km) => distanceText(km, units)}/></section>` : null}
+
+    <section class="block">
+      <h2>Most used</h2>
+      <div class="segmented is-block" role="group" aria-label="Choose a list">
+        ${[['routes', 'Routes'], ['stations', 'Stations'], ['operators', 'Operators']].map(([id, label]) => html`
+          <button key=${id} aria-pressed=${top === id} onClick=${() => setTop(id)}>${label}</button>`)}
+      </div>
+      ${lists[top].length ? html`<${Bars} rows=${lists[top]}/>` : html`<p class="block-note">No operators listed on your rides yet.</p>`}
+    </section>
+
+    ${several ? html`
+      <section class="block">
+        <h2>When you ride</h2>
+        <${DayColumns} counts=${s.weekdays}/>
+        <${Bars} rows=${DAYPARTS.map((d, i) => [d, s.dayparts[i]]).filter(([, n]) => n)}/>
+      </section>` : null}
+
+    <section class="block"><h2>Types of train</h2><${Bars} rows=${s.kinds}/></section>
+
+    <section class="block">
+      <h2>Records</h2>
+      <ul class="records">
+        <${RecordRow} label="Longest distance" value=${distanceText(s.longest.km, units)} trip=${s.longest.trip}/>
+        <${RecordRow} label="Longest time" value=${formatDuration(s.longestTime.minutes)} trip=${s.longestTime.trip}/>
+        ${s.fastest ? html`<${RecordRow} label="Fastest average" value=${speedText(s.fastest.kmh, units)} trip=${s.fastest.trip}/>` : null}
+        ${several ? html`
+          <${RecordRow} label="Shortest distance" value=${distanceText(s.shortest.km, units)} trip=${s.shortest.trip}/>
+          <${RecordRow} label="Earliest departure" value=${clock(s.earliest)} trip=${s.earliest.trip}/>
+          <${RecordRow} label="Latest departure" value=${clock(s.latest)} trip=${s.latest.trip}/>` : null}
+        ${s.worstDelay ? html`<${RecordRow} label="Longest delay" value=${formatDuration(s.worstDelay.minutes)} trip=${s.worstDelay.trip}/>` : null}
+      </ul>
+      <table class="details is-tight">
+        <tbody>
+          ${s.busiestDay[1] > 1 ? html`<tr><th scope="row">Most rides in a day</th><td>${s.busiestDay[1]}, on ${dayLabelYear(`${s.busiestDay[0]}T12:00:00Z`, 'UTC')}</td></tr>` : null}
+          <tr><th scope="row">Farthest north</th><td>${s.northernmost.name}</td></tr>
+          <tr><th scope="row">Farthest south</th><td>${s.southernmost.name}</td></tr>
+          <tr><th scope="row">First ride</th><td>${dayLabelYear(fromStop(s.rides[0].train).schedDep, fromStop(s.rides[0].train).tz)}</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="block">
+      <h2>Your rides</h2>
+      <ul class="ridelist">
+        ${(allRides ? rides : rides.slice(0, FIRST_RIDES)).map((trip) => {
+          const t = trip.train, from = fromStop(t), to = toStopOf(t);
+          return html`
+            <li key=${trip.id}>
+              <a href=${rideLink(trip)}>
+                <b>${from.name} to ${to.name}</b>
+                <small>${dayLabelYear(from.schedDep, from.tz)}, ${trainName(t)}</small>
+              </a>
+            </li>`;
+        })}
+      </ul>
+      ${rides.length > FIRST_RIDES && !allRides ? html`<button class="linkbtn" onClick=${() => setAllRides(true)}>Show all ${rides.length} rides</button>` : null}
+    </section>`;
+}
+
 export function PassportView() {
   const store = useStore();
   const units = store.prefs.units;
@@ -63,7 +218,7 @@ export function PassportView() {
     <div class="scroll passport">
       <header class="pagehead">
         <h1>Passport</h1>
-        <a class="iconbtn" href=${hrefFor('/passport/add')} aria-label="Log a past trip"><${Icon} name="plus"/></a>
+        <a class="iconbtn" href=${hrefFor('/passport/add')} aria-label="Add a past train"><${Icon} name="plus"/></a>
       </header>
 
       ${years.length > 1 ? html`
@@ -76,68 +231,26 @@ export function PassportView() {
         <p class="distance-figure">${s.anyApprox ? html`<span class="distance-about">about</span>` : null}<b>${shownDistance}</b><span>${units === 'mi' ? 'miles' : 'km'}</span></p>
         <p class="distance-label">${isEmpty ? 'Finished trains add up here' : `by train, across ${plural(s.rides.length, 'ride')}`}</p>
         <${LifetimeLine} km=${s.km} units=${units}/>
+        ${isEmpty ? null : html`<a class="outbtn addpast" href=${hrefFor('/passport/add')}><${Icon} name="plus" size=${20}/>Add a past train</a>`}
       </section>
 
       ${isEmpty ? html`
         <${Notice} title="Your first ride goes here"
           action=${html`
             <div class="stackbtns">
-              <button class="primary" onClick=${() => go('/')}>Find a train</button>
-              <a class="outbtn" href=${hrefFor('/passport/add')}>Log a past trip</a>
+              <a class="primary aslink" href=${hrefFor('/passport/add')}>Add a past train</a>
+              <a class="outbtn" href=${hrefFor('/')}>Find a train</a>
             </div>`}>
-          Add trains to My Trains and they count here once they finish. You can also log trips you have already taken.
+          Add the trains you have already taken by city and date. Trains in My Trains also count here once they finish.
         <//>` : html`
         <div class="passmap"><${MapView} lines=${lines} globe=${true} label=${`Map of ${plural(s.rides.length, 'ride')}`}/></div>
-
-        <dl class="facts passfacts">
-          <div><dt>Time on board</dt><dd>${formatDuration(s.minutes)}</dd></div>
-          <div><dt>Stations</dt><dd>${s.stationCount}</dd></div>
-          <div><dt>Operators</dt><dd>${s.operatorCount}</dd></div>
-          <div><dt>Countries</dt><dd>${s.countryCount || 'Not known'}</dd></div>
-          ${s.night ? html`<div><dt>Night trains</dt><dd>${s.night}</dd></div>` : null}
-          ${s.onTimePercent !== null ? html`<div><dt>On time</dt><dd>${s.onTimePercent}%</dd></div>` : null}
-          ${s.liveRides ? html`<div><dt>Minutes lost to delays</dt><dd>${s.lateMinutes}</dd></div>` : null}
-        </dl>
-
-        <section class="block">
-          <h2>Distance by month</h2>
-          <${MonthBars} key=${year || 'all'} months=${s.months} units=${units}/>
-          ${!year && years.length > 1 ? html`<p class="block-note">All years combined.</p>` : null}
-        </section>
-
-        <section class="block">
-          <h2>Records</h2>
-          <table class="details">
-            <tbody>
-              ${s.longest ? html`<tr><th scope="row">Longest ride</th><td>${distanceText(s.longest.km, units)}, ${fromStop(s.longest.trip.train).name} to ${toStopOf(s.longest.trip.train).name}</td></tr>` : null}
-              ${s.fastest ? html`<tr><th scope="row">Fastest ride</th><td>${speedText(s.fastest.kmh, units)} average, ${trainName(s.fastest.trip.train)}</td></tr>` : null}
-              ${s.topOperator ? html`<tr><th scope="row">Most used operator</th><td>${s.topOperator[0]}, ${plural(s.topOperator[1], 'ride')}</td></tr>` : null}
-              ${s.topStation ? html`<tr><th scope="row">Most used station</th><td>${s.topStation.name}</td></tr>` : null}
-            </tbody>
-          </table>
-        </section>
-
-        <section class="block">
-          <h2>Your rides</h2>
-          <ul class="ridelist">
-            ${[...s.rides].reverse().map((trip) => {
-              const t = trip.train, from = fromStop(t), to = toStopOf(t);
-              return html`
-                <li key=${trip.id}>
-                  <a href=${hrefFor('/train', { trip: t.tripId, from: from.id, to: to.id, saved: trip.id })}>
-                    <b>${from.name} to ${to.name}</b>
-                    <small>${dayLabel(from.schedDep, from.tz)}, ${trainName(t)}</small>
-                  </a>
-                </li>`;
-            })}
-          </ul>
-        </section>`}
+        <${Stats} s=${s} units=${units} year=${year} years=${years} hour12=${store.prefs.hour12}/>`}
     </div>`;
 }
 
 export function AddRideView() {
   const today = new Date().toISOString().slice(0, 10);
-  const [f, setF] = useState({ from: null, to: null, date: today, dep: '09:00', arr: '12:00', operator: '', name: '', mode: 'LONG_DISTANCE' });
+  const [f, setF] = useState({ from: past.from, to: past.to, date: past.date || today, dep: '09:00', arr: '12:00', operator: '', name: '', mode: 'LONG_DISTANCE' });
   const [picking, setPicking] = useState(null);
   const [problem, setProblem] = useState('');
   const set = (patch) => { setF((v) => ({ ...v, ...patch })); setProblem(''); };
@@ -149,8 +262,8 @@ export function AddRideView() {
   }
 
   async function save() {
-    if (!f.from || !f.to) { setProblem('Choose both stations.'); return; }
-    if (f.from.id === f.to.id) { setProblem('Choose two different stations.'); return; }
+    if (!f.from || !f.to) { setProblem('Choose both places.'); return; }
+    if (f.from.id === f.to.id) { setProblem('Choose two different places.'); return; }
     const departIso = stationTimeToUtc(f.date, f.dep, f.from.tz);
     let arriveIso = stationTimeToUtc(f.date, f.arr, f.to.tz);
     if (new Date(arriveIso) <= new Date(departIso)) arriveIso = new Date(+new Date(arriveIso) + 86400000).toISOString();
@@ -163,14 +276,14 @@ export function AddRideView() {
 
   return html`
     <div class="scroll">
-      <${ViewHeader} title="Log a past trip" sub="Distance is estimated, since there is no recorded route" fallback="/passport"/>
+      <${ViewHeader} title="Enter a train by hand" sub="Distance is estimated, since there is no recorded route" fallback="/passport/add"/>
       <section class="routeform">
         <div class="routefields is-plain">
           <button class=${`routefield ${f.from ? '' : 'is-empty'}`} onClick=${() => setPicking('from')}>
-            <i class="node" aria-hidden="true"></i><small>From</small><b>${f.from?.name || 'Choose a station'}</b>
+            <i class="node" aria-hidden="true"></i><small>From</small><b>${f.from?.name || 'City or station'}</b>
           </button>
           <button class=${`routefield ${f.to ? '' : 'is-empty'}`} onClick=${() => setPicking('to')}>
-            <i class="node" aria-hidden="true"></i><small>To</small><b>${f.to?.name || 'Choose a station'}</b>
+            <i class="node" aria-hidden="true"></i><small>To</small><b>${f.to?.name || 'City or station'}</b>
           </button>
         </div>
         <div class="datetime is-three">
@@ -192,6 +305,6 @@ export function AddRideView() {
         ${problem ? html`<p class="formnote" role="alert">${problem}</p>` : null}
         <button class="primary" onClick=${save}>Add to Passport</button>
       </section>
-      ${picking ? html`<${StationPicker} title=${picking === 'from' ? 'Departure station' : 'Arrival station'} onPick=${pick} onClose=${() => setPicking(null)}/>` : null}
+      ${picking ? html`<${StationPicker} cities=${true} title=${picking === 'from' ? 'Where you left from' : 'Where you arrived'} onPick=${pick} onClose=${() => setPicking(null)}/>` : null}
     </div>`;
 }

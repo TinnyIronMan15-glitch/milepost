@@ -2,7 +2,7 @@ import { html, useEffect, useState } from '../../vendor/preact-htm.js';
 import { countryAt, fetchRun } from '../api.js';
 import { MapView } from '../mapview.js';
 import {
-  ON_TIME_LIMIT_MIN, dayLabel, estimatePosition, formatDuration, fromStop, onTimeSummary, parseTrainLeg, positionCoord,
+  ON_TIME_LIMIT_MIN, dayKey, dayLabel, dayLabelYear, estimatePosition, formatDuration, fromStop, onTimeSummary, parseTrainLeg, positionCoord,
   ridePoints, serviceKey, toStopOf, trainKind, trainName, trainStatus, tripFacts, withFullRun,
 } from '../model.js';
 import { serviceInfo } from '../services.js';
@@ -30,7 +30,7 @@ function StationBlock({ stop, kind, align }) {
     <div class=${`stationblock ${align || ''}`}>
       <span class="stationblock-name">${stop.name}</span>
       <${StopTime} actual=${actual} sched=${sched} tz=${stop.tz} class="huge"/>
-      <span class="stationblock-meta">${dayLabel(actual, stop.tz)}</span>
+      <span class="stationblock-meta">${dayKey(actual, stop.tz).slice(0, 4) === String(new Date().getFullYear()) ? dayLabel(actual, stop.tz) : dayLabelYear(actual, stop.tz)}</span>
       ${stop.track ? html`<span class=${`platform ${moved ? 'is-changed' : ''}`}>Platform ${stop.track}${moved ? ` (was ${stop.schedTrack})` : ''}</span>` : null}
     </div>`;
 }
@@ -248,6 +248,8 @@ export function TrainView({ q }) {
         </div>
         ${status.code === 'scheduled' && status.phase !== 'after'
           ? html`<p class="block-note">No live data for this train right now. These are timetable times.</p>` : null}
+
+        ${train.timesFrom ? html`<p class="block-note">The timetable for this date was no longer available, so the train's route and stops come from a similar day.</p>` : null}
 
         <div class="stations">
           <${StationBlock} stop=${from} kind="dep"/>
